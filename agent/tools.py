@@ -490,16 +490,12 @@ TOOL_SCHEMAS = [
         "function": {
             "name": "start_sale",
             "description": (
-                "Open the guided sale / billing panel on the owner's screen. "
-                "Call this when the owner wants to make a bill or record a "
-                "sale WITHOUT naming exactly what was sold (e.g. 'record a "
-                "sale', 'bill banao', 'nayi sale', 'sale karni hai'). It only "
-                "opens the panel: the owner picks the products there, "
-                "presses Finalize and fills in the buyer themselves. You "
-                "cannot create or finalize a bill, so never say a bill was "
-                "made. If the owner states a complete sale in one sentence "
-                "('sold 3 oil filters') and doesn't ask for a bill, use "
-                "record_sale instead."
+                "Open the guided sale / billing FORM on the owner's screen. "
+                "Only when the owner explicitly asks for the form or panel "
+                "('sale form kholo', 'open the sale panel'). For a bill said "
+                "by voice ('bill banao', 'is customer ka bill') use draft_bill "
+                "instead. It only opens the form; you cannot create or "
+                "finalize a bill, so never say a bill was made."
             ),
             "parameters": {
                 "type": "object",
@@ -628,6 +624,52 @@ TOOL_SCHEMAS = [
                     },
                 },
                 "required": ["since"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "draft_bill",
+            "description": (
+                "Show a bill DRAFT in the chat for the owner to review: the "
+                "products, quantities and sale prices they said for a bill "
+                "('bill banao: 2 oil filter 150 ke, 5 bolt 12mm'). It writes "
+                "nothing -- the owner checks it and presses 'Bill banao' "
+                "themselves, which makes the bill. Pass EVERY line of the "
+                "bill: when a draft is already on screen (the message says "
+                "so) and the owner adds, removes or changes something, send "
+                "the whole updated list; a change to a product already on the "
+                "bill edits that line (one line per product), it does not add "
+                "another. Use exact product names from "
+                "search_items. Leave unit_price out to use the product's "
+                "sale price; set it when the owner says a rate. Never say "
+                "a bill was made."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "item": {"type": "string", "description": "Exact product name."},
+                                "quantity": {"type": "number"},
+                                "quantity_spoken": {
+                                    "type": "string",
+                                    "description": "The owner's own words for the quantity if said in words ('do darjan').",
+                                },
+                                "unit_price": {
+                                    "type": "number",
+                                    "description": "Rate per unit in rupees, only if the owner said one.",
+                                },
+                            },
+                            "required": ["item", "quantity"],
+                        },
+                    },
+                },
+                "required": ["lines"],
             },
         },
     },

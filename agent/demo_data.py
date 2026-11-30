@@ -11,7 +11,14 @@ can never mix with real stock.
 import random
 from datetime import datetime, timedelta, timezone
 
-from . import config, inventory_db
+from . import business, config, inventory_db
+
+# Made-up seller details printed on the sample shop's bills.
+SELLER = {
+    "name": "Demo Auto Spares", "street": "Shop 4, Main Bazaar Road", "city": "Nashik",
+    "state": "Maharashtra", "postal_code": "422001", "phone": "+91 90000 00000",
+    "default_tax_rate": 18, "terms": "Sample bill from a demo shop. Not a real invoice.",
+}
 
 # name, category, starting stock, cost price, sale price, reorder level
 ITEMS = [
@@ -48,6 +55,9 @@ def seed_demo_shop(days=14, seed=7):
     with inventory_db.business_scope(config.LEGACY_BUSINESS_ID, actor="demo-seed"):
         if inventory_db.list_inventory():
             return 0
+
+        # A made-up seller, so the sample shop can make real bills.
+        business.update_business(config.LEGACY_BUSINESS_ID, SELLER, actor="demo-seed")
 
         for name, category, qty, cost, price, reorder in ITEMS:
             inventory_db.add_item(

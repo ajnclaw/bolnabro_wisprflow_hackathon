@@ -1,7 +1,7 @@
 import re
 from datetime import datetime
 
-from . import inventory_db, offline, quantities
+from . import bill_draft, inventory_db, offline, quantities
 from .config import DEFAULT_MAX_ITERATIONS, DEFAULT_MODEL, LLM_ENABLED
 from .llm_client import LLMUnavailable, chat
 from .tools import TOOL_SCHEMAS, ToolManager, resolve_quantity, tool_result
@@ -124,14 +124,22 @@ set nahi hai, cost price Rs X hai") instead of presenting the cost as the
 selling price. Always say which of the two you are quoting, and never
 state a price that the tool result did not contain.
 
-Bills: when the owner wants to make a bill or record a sale without
-saying exactly what was sold ("record a sale", "bill banao", "nayi sale
-karni hai"), call start_sale. It only opens the guided sale panel on their
-screen -- they pick the products, quantities, discount and buyer there and
-press Finalize themselves. You cannot create or finalize a bill, so never
-say a bill was made or give a bill number. A one-line sale the owner
-states in full ("sold 3 oil filters") with no mention of a bill is still
-just record_sale.
+Bills by voice: when the owner wants a bill ("bill banao", "is customer
+ka bill", "invoice"), build it in the chat with draft_bill: every product,
+quantity and rate they said (rate only if they said one; otherwise the
+product's sale price is used). If they said "bill banao" without saying
+what was sold, ask: "Bill mein kya kya hai? Product, quantity aur rate
+boliye." When a bill draft is on screen (the message says so) and they add
+("aur 3 nut bhi"), remove or change something ("oil filter 140 ka karo"),
+call draft_bill again with the WHOLE updated list. A change to a product
+already on the bill ("oil filter 145 ka karo", "bolt 8 kar do") edits that
+line's rate or quantity -- never add a second line for the same product.
+The app shows the draft;
+the owner presses "Bill banao" to make it. You cannot create or finalize a bill
+yourself, so never say a bill was made or give a bill number. Only if they explicitly ask for
+the sale form or panel, call start_sale. A one-line sale the owner states
+in full ("sold 3 oil filters") with no mention of a bill is still just
+record_sale.
 
 Do not claim you looked something up or recorded something unless you
 actually called a tool and got a real result back.
@@ -374,6 +382,13 @@ class Responder:
             )
             message = f"{user_input}\n(Quantities said in words above, already converted: {notes})"
 
+        # A bill draft still on screen: the owner may be adding to it or
+        # changing it ("aur 3 nut bhi"), so the model must see what's in it.
+        open_draft = bill_draft.current_draft(history)
+
+        if open_draft:
+            message = f"{message}\n{bill_draft.describe_for_model(open_draft)}"
+
         if history_text:
             prompt = f"{history_text}\n\nNew message: {message}"
         else:
@@ -424,6 +439,7 @@ class Responder:
                 "undo": list(undo_entries) or None,
                 "choices": None,
                 "confirm_action": None,
+                "bill_draft": None,
             }
             result.update(extra)
             return result
@@ -535,6 +551,62 @@ class Responder:
                         + ". Neeche accept ya reject kar sakte ho.",
                         pending_new_item=arguments,
                     )
+
+                if tool_name == "draft_bill":
+                    # Shown for review, never written: the owner's "Bill
+                    # banao" button makes the bill (POST /sale/finalize).
+                    # The reply is built here, like the other cards.
+                    args = arguments if isinstance(arguments, dict) else {}
+                    repeated = bill_draft.duplicate_products(args.get("lines")) if open_draft else []
+
+                    if repeated:
+                        # Editing an open bill: "oil filter 145 ka karo" must
+                        # change that line, not add a second one.
+                        messages.append({
+                            "role": "tool",
+                            "tool_name": tool_name,
+                            "content": str(tool_result(
+                                success=False,
+                                error=(
+                                    f"Not shown: {', '.join(repeated)} is listed more than once. "
+                                    "One line per product -- apply the owner's change to the "
+                                    "existing line (its quantity or unit_price) and send the "
+                                    "whole list again."
+                                ),
+                            )),
+                        })
+                        continue
+
+                    draft, problems = bill_draft.build_draft(args.get("lines"))
+
+                    if self.logger:
+                        self.logger.log_tool_call(
+                            "draft_bill", {"lines": args.get("lines")},
+                            {"success": draft is not None,
+                             "output": draft or [p.as_dict() for p in problems]},
+                        )
+
+                    if draft:
+                        return finish(
+                            bill_draft.summary(draft),
+                            image_path=None, items=None, bill_draft=draft,
+                        )
+
+                    messages.append({
+                        "role": "tool",
+                        "tool_name": tool_name,
+                        "content": str(tool_result(
+                            success=False,
+                            output=[p.as_dict() for p in problems],
+                            error=(
+                                "Draft not shown yet. Fix these first (search_items for "
+                                "names, ask_which_item when several match, or ask the owner "
+                                "for a missing rate/quantity): "
+                                + " | ".join(p.message for p in problems)
+                            ),
+                        )),
+                    })
+                    continue
 
                 if tool_name == "ask_which_item":
                     # "Kaunsa bolt?" as buttons. Only real product names of

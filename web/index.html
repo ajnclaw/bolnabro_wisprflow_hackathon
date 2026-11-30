@@ -919,6 +919,27 @@
   .undo-row .undo-status-success { color: #4caf50; }
   .undo-row .undo-status-error { color: var(--error); }
 
+  /* Bill by voice: the draft card in the chat. */
+  .bill-draft { overflow-x: auto; }
+  .bill-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+  .bill-table th { text-align: left; color: var(--text-dim); font-weight: 600; padding: 4px 6px 4px 0; }
+  .bill-table td { padding: 4px 6px 4px 0; vertical-align: middle; }
+  .bill-table td:first-child { font-weight: 600; }
+  .bill-table input, .bill-customer input {
+    width: 64px; padding: 6px; border-radius: 6px; border: 1px solid #3a3f4a;
+    background: #1f232b; color: var(--text); font-size: 14px;
+  }
+  .bill-table .bill-amount { white-space: nowrap; }
+  .bill-remove {
+    width: 32px; height: 32px; border-radius: 6px; border: 1px solid #3a3f4a;
+    background: #2a2e37; color: var(--text); font-size: 16px; line-height: 1;
+  }
+  .bill-totals { margin-top: 8px; font-size: 13px; }
+  .bill-totals div { display: flex; justify-content: space-between; padding: 2px 0; }
+  .bill-totals .bill-total { font-weight: 700; font-size: 15px; border-top: 1px solid #3a3f4a; padding-top: 6px; margin-top: 4px; }
+  .bill-customer { margin-top: 8px; font-size: 13px; color: var(--text-dim); }
+  .bill-customer input { width: calc(50% - 6px); margin: 6px 6px 0 0; }
+
   /* While a Wispr recording is being transcribed. */
   #mic-btn.transcribing {
     background: var(--accent);
@@ -2179,6 +2200,233 @@
     body.appendChild(card);
   }
 
+  // ---- Bill by voice: review the draft in the chat, then "Bill banao" ----
+  // The owner said what was sold; the server resolved products and prices
+  // (nothing written). Quantities and rates can be corrected here, lines
+  // removed, a customer added. "Bill banao" sends it to /sale/finalize,
+  // which prices and checks everything again and makes the bill in one step.
+  let activeBillCard = null;
+
+  function formatRupees(amount) {
+    const value = Math.round(Number(amount) * 100) / 100;
+    const decimals = Number.isInteger(value) ? 0 : 2;
+    return "Rs " + value.toLocaleString("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  }
+
+  function renderBillDraft(el, draft) {
+    const body = el.querySelector(".msg-body");
+    if (!body || !draft || !draft.lines || !draft.lines.length) return;
+
+    // Only the newest draft can be made into a bill.
+    if (activeBillCard && !activeBillCard.done) activeBillCard.supersede();
+
+    const card = document.createElement("div");
+    card.className = "pending-item-card bill-draft";
+    const lines = draft.lines.map(function (line) { return Object.assign({}, line); });
+    const taxRate = Number(draft.tax_rate) || 0;
+    const requestId = newRequestId();
+
+    const table = document.createElement("table");
+    table.className = "bill-table";
+    table.innerHTML = "<thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th><th></th></tr></thead>";
+    const tbody = document.createElement("tbody");
+    table.appendChild(tbody);
+
+    const totalsEl = document.createElement("div");
+    totalsEl.className = "bill-totals";
+
+    const customer = document.createElement("details");
+    customer.className = "bill-customer";
+    customer.innerHTML = "<summary>Customer ka naam / phone (optional)</summary>";
+    const nameInput = document.createElement("input");
+    nameInput.placeholder = "Naam";
+    nameInput.maxLength = 120;
+    const phoneInput = document.createElement("input");
+    phoneInput.placeholder = "Phone";
+    phoneInput.inputMode = "tel";
+    phoneInput.maxLength = 20;
+    customer.appendChild(nameInput);
+    customer.appendChild(phoneInput);
+
+    const actions = document.createElement("div");
+    actions.className = "pending-item-actions";
+    const makeBtn = document.createElement("button");
+    makeBtn.className = "pending-item-accept-btn";
+    makeBtn.textContent = "Bill banao";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.className = "pending-item-reject-btn";
+    cancelBtn.textContent = "Cancel";
+    actions.appendChild(makeBtn);
+    actions.appendChild(cancelBtn);
+
+    const statusEl = document.createElement("div");
+    statusEl.className = "pending-item-status";
+
+    function lineAmount(line) {
+      return Math.round(Number(line.quantity) * Number(line.unit_price) * 100) / 100;
+    }
+
+    function refreshTotals() {
+      const subtotal = lines.reduce(function (sum, line) { return sum + lineAmount(line); }, 0);
+      const tax = Math.round(subtotal * taxRate) / 100;
+      totalsEl.innerHTML = "";
+      [["Subtotal", subtotal], taxRate ? ["Tax " + taxRate + "%", tax] : null, ["Total", subtotal + tax]]
+        .filter(Boolean)
+        .forEach(function (row) {
+          const r = document.createElement("div");
+          if (row[0] === "Total") r.className = "bill-total";
+          const label = document.createElement("span");
+          label.textContent = row[0];
+          const value = document.createElement("span");
+          value.textContent = formatRupees(row[1]);
+          r.appendChild(label);
+          r.appendChild(value);
+          totalsEl.appendChild(r);
+        });
+      makeBtn.disabled = !lines.length || lines.some(function (line) {
+        return !(Number(line.quantity) > 0) || !(Number(line.unit_price) >= 0) || line.unit_price === "";
+      });
+    }
+
+    function numberInput(value, onChange) {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.min = "0";
+      input.step = "any";
+      input.inputMode = "decimal";
+      input.value = value;
+      input.addEventListener("input", function () { onChange(input.value); });
+      return input;
+    }
+
+    function renderRows() {
+      tbody.innerHTML = "";
+      lines.forEach(function (line, index) {
+        const tr = document.createElement("tr");
+        const nameTd = document.createElement("td");
+        nameTd.textContent = line.item;
+        const qtyTd = document.createElement("td");
+        const rateTd = document.createElement("td");
+        const amountTd = document.createElement("td");
+        amountTd.className = "bill-amount";
+        amountTd.textContent = formatRupees(lineAmount(line));
+
+        qtyTd.appendChild(numberInput(line.quantity, function (v) {
+          line.quantity = v;
+          amountTd.textContent = formatRupees(lineAmount(line));
+          refreshTotals();
+        }));
+        rateTd.appendChild(numberInput(line.unit_price, function (v) {
+          line.unit_price = v;
+          amountTd.textContent = formatRupees(lineAmount(line));
+          refreshTotals();
+        }));
+
+        const removeTd = document.createElement("td");
+        const removeBtn = document.createElement("button");
+        removeBtn.className = "bill-remove";
+        removeBtn.title = "Remove line";
+        removeBtn.textContent = "×";
+        removeBtn.addEventListener("click", function () {
+          lines.splice(index, 1);
+          renderRows();
+        });
+        removeTd.appendChild(removeBtn);
+
+        [nameTd, qtyTd, rateTd, amountTd, removeTd].forEach(function (td) { tr.appendChild(td); });
+        tbody.appendChild(tr);
+      });
+      refreshTotals();
+    }
+
+    function lock() {
+      card.querySelectorAll("input, .bill-remove").forEach(function (node) { node.disabled = true; });
+      actions.classList.add("hidden");
+    }
+
+    const state = {
+      done: false,
+      supersede: function () {
+        lock();
+        statusEl.textContent = "Yeh purana draft hai, naya neeche hai.";
+      },
+    };
+    activeBillCard = state;
+
+    makeBtn.addEventListener("click", async function () {
+      makeBtn.disabled = true;
+      cancelBtn.disabled = true;
+      statusEl.className = "pending-item-status";
+      statusEl.textContent = "Bill ban raha hai...";
+
+      const buyer = {};
+      if (nameInput.value.trim()) buyer.name = nameInput.value.trim();
+      if (phoneInput.value.trim()) buyer.phone = phoneInput.value.trim();
+
+      try {
+        const response = await fetch("/sale/finalize", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            lines: lines.map(function (line) {
+              return { item_id: line.item_id, quantity: Number(line.quantity), unit_price: Number(line.unit_price) };
+            }),
+            tax_rate: taxRate,
+            buyer: Object.keys(buyer).length ? buyer : null,
+            request_id: requestId,
+          }),
+        });
+        const data = await response.json().catch(function () { return {}; });
+
+        if (!response.ok) throw new Error(data.error || "Request failed: " + response.status);
+
+        state.done = true;
+        lock();
+        const bill = data.bill;
+        const message = "Bill " + bill.bill_number + " ban gaya. Total " + formatRupees(bill.total) + ".";
+        statusEl.textContent = "✓ " + message;
+        statusEl.classList.add("pending-item-status-success");
+        speak(message);
+
+        const links = document.createElement("div");
+        links.className = "pending-item-actions";
+        [["Bill dekho", data.view_url, ".html"], ["PDF", data.pdf_url, ".pdf"]].forEach(function (link) {
+          const button = document.createElement("button");
+          button.className = "pending-item-accept-btn";
+          button.textContent = link[0];
+          button.addEventListener("click", function () {
+            openBill(link[1], bill.bill_number + link[2]).catch(function (err) {
+              statusEl.textContent = err.message;
+            });
+          });
+          links.appendChild(button);
+        });
+        card.appendChild(links);
+      } catch (err) {
+        statusEl.textContent = "Bill nahi bana: " + err.message;
+        statusEl.classList.add("pending-item-status-error");
+        makeBtn.disabled = false;
+        cancelBtn.disabled = false;
+      }
+    });
+
+    cancelBtn.addEventListener("click", function () {
+      state.done = true;
+      lock();
+      statusEl.textContent = "Theek hai, yeh bill nahi banaya.";
+      fetch("/bill/draft/cancel", { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: "{}" })
+        .catch(function () { /* the draft simply stays unused */ });
+    });
+
+    card.appendChild(table);
+    card.appendChild(totalsEl);
+    card.appendChild(customer);
+    card.appendChild(actions);
+    card.appendChild(statusEl);
+    body.appendChild(card);
+    renderRows();
+  }
+
   // ---- Text-to-speech: reads assistant replies aloud automatically.
   // Fully client-side (window.speechSynthesis), no server round-trip.
   // Muted state persists per-device via localStorage.
@@ -2605,6 +2853,7 @@
 
       if (data.choices) renderChoiceButtons(pending, data.choices);
       if (data.confirm_action) renderConfirmCard(pending, data.confirm_action);
+      if (data.bill_draft) renderBillDraft(pending, data.bill_draft);
       if (data.undo) renderUndoRow(pending, data.undo);
 
       if (data.ui_action && data.ui_action.type === "open_sale") {
@@ -2626,6 +2875,7 @@
   // each one tappable, so someone opening the app for the first time knows
   // what to say. Shown again after Clear chat.
   const DEMO_EXAMPLES = [
+    "bill banao 2 oil filter 140 ke aur 10 bolt 12mm",
     "2 bolt bik gaye",
     "do darjan oil filter aaye",
     "100 BOLT 16MM bik gaye",

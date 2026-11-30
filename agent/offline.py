@@ -141,8 +141,9 @@ def match_items(text, catalog=None):
                     t for t in name_tokens
                     if len(t) >= 2 and t in tokens and t not in FILLER_WORDS
                 }
-                # A bare number ("42") alone is not a product word.
-                score = 10 * len(hit) if any(not t.isdigit() for t in hit) else 0
+                # A size or number alone ("42", "12mm") is not a product
+                # word: "nut 12mm" must not find "BOLT 12MM".
+                score = 10 * len(hit) if any(t.isalpha() for t in hit) else 0
 
             if score > best:
                 best, used = score, hit
@@ -216,6 +217,7 @@ class _Turn:
             "undo": self.undo or None,
             "choices": None,
             "confirm_action": None,
+            "bill_draft": None,
             "understood": understood,
         }
         out.update(extra)
@@ -297,6 +299,143 @@ def _act(turn, intent, text, items, used):
     return _record(turn, tool_name, item, quantity)
 
 
+BILL_WORDS = {"bill", "invoice", "बिल"}
+# "aur 3 nut bhi jodo" / "oil filter 145 ka karo" while a draft is on
+# screen changes that draft.
+_ADD_TO_BILL = re.compile(r"\b(jodo|jod do|jod dijiye|add|bhi|karo|kar do|kardo|badlo|change)\b")
+_BILL_FILLER = re.compile(
+    r"\b(ka|ki|ke|is|iska|customer|grahak)?\s*(bill|invoice|बिल)\b"
+    r"|\b(banao|bana do|banado|banana hai|bana dijiye|mein|me|jodo|jod do|jod dijiye|add karo|add|bhi|daalo"
+    r"|karo|kar do|kardo|badlo|change)\b",
+    re.IGNORECASE,
+)
+_SPLIT = re.compile(r",|;|\+|\baur\b|\band\b|\bplus\b|\bऔर\b", re.IGNORECASE)
+_PRICE = re.compile(
+    r"(?:rs\.?|₹|@|rate)\s*(\d+(?:\.\d+)?)"
+    r"|(\d+(?:\.\d+)?)\s*(?:rs|rupaye|rupay|rupees?|रुपये|ke|ka|ki|wala|wale|waala|waale)\b",
+    re.IGNORECASE,
+)
+
+
+def bill_draft_module():
+    from . import bill_draft
+    return bill_draft
+
+
+def _bill_segments(text):
+    """'bill banao 2 oil filter 150 ke aur 5 bolt 12mm' ->
+    [(2, 'oil filter', 150), (None, '5 bolt 12mm'... )] as (words, price)."""
+    cleaned = _BILL_FILLER.sub(" ", text)
+    segments = []
+
+    for part in _SPLIT.split(cleaned):
+        part = part.strip(" .")
+
+        if not _norm(part):
+            continue
+
+        price = None
+        match = _PRICE.search(part)
+
+        if match:
+            price = float(match.group(1) or match.group(2))
+            part = (part[: match.start()] + " " + part[match.end():]).strip()
+
+        segments.append((part, price))
+
+    return segments
+
+
+def _line_text(quantity, name, price):
+    text = f"{quantities.format_quantity(quantity)} {name}"
+    return f"{text} {quantities.format_quantity(price)} ke" if price is not None else text
+
+
+def _bill(turn, text, history):
+    """A bill draft from the owner's words, shown for review (nothing written)."""
+    bill_draft = bill_draft_module()
+    catalog = _catalog()
+    lines, spoken = [], []
+    adding = bill_draft.current_draft(history) if _ADD_TO_BILL.search(_norm(text)) else None
+
+    if adding:
+        for line in adding["lines"]:
+            lines.append({"item": line["item"], "quantity": line["quantity"], "unit_price": line["unit_price"]})
+            spoken.append(_line_text(line["quantity"], line["item"], line["unit_price"]))
+
+    segments = _bill_segments(text)
+
+    if not segments and not adding:
+        return turn.result("Bill mein kya kya hai? Product, quantity aur rate boliye, jaise: "
+                           "'bill banao 2 oil filter 150 ke aur 5 bolt 12mm'.")
+
+    resolved = []
+
+    for words, price in segments:
+        items, used = match_items(words, catalog)
+        quantity = find_quantity(words, ignore=used)
+
+        # "oil filter 145 ka karo" with that product already on the bill:
+        # change its line instead of adding a second one.
+        if adding and len(items) == 1:
+            existing = next((l for l in lines if l["item"] == items[0]["name"]), None)
+
+            if existing:
+                if quantity is not None:
+                    existing["quantity"] = quantity
+                if price is not None:
+                    existing["unit_price"] = price
+                continue
+
+        resolved.append((words, items, quantity or 1, price))
+
+    for index, (words, items, quantity, price) in enumerate(resolved):
+        if len(items) == 1:
+            continue
+
+        if not items:
+            return turn.result(f"'{words}' naam ka product nahi mila. Naam phir se boliye.")
+
+        # Several products match one line: each button sends the whole bill
+        # again with that line spelled out.
+        def sentence_with(choice):
+            parts = [_line_text(l["quantity"], l["item"], l.get("unit_price")) for l in lines]
+
+            for j, (w, its, q, p) in enumerate(resolved):
+                if j == index:
+                    parts.append(_line_text(q, choice, p))
+                elif len(its) == 1:
+                    parts.append(_line_text(q, its[0]["name"], p))
+                else:
+                    # Another unclear line stays as said, asked about next.
+                    parts.append(w if p is None else f"{w} {quantities.format_quantity(p)} ke")
+
+            return "bill banao " + ", ".join(parts)
+
+        options = [item["name"] for item in items[:MAX_CHOICES]]
+        return turn.result(
+            f"'{words}' se kaunsa product?",
+            choices=[{"label": name, "message": sentence_with(name)} for name in options],
+        )
+
+    for words, items, quantity, price in resolved:
+        line = {"item": items[0]["name"], "quantity": quantity}
+
+        if price is not None:
+            line["unit_price"] = price
+
+        lines.append(line)
+
+    draft, problems = bill_draft.build_draft(lines)
+
+    if not draft:
+        first = problems[0]
+        choices = [{"label": c, "message": c} for c in first.choices] or None
+        return turn.result(" ".join(p.message for p in problems), choices=choices)
+
+    return turn.result(bill_draft.summary(draft), bill_draft=draft)
+
+
 def _previous_request(history):
     regular = [t for t in (history or []) if "summary" not in t]
     return regular[-1] if regular else None
@@ -340,6 +479,11 @@ def respond(user_input, history, tool_manager):
                 )
 
             return turn.result(f"Naam save nahi hua: {result.get('error')}")
+
+    if set(tokens) & BILL_WORDS or (
+        bill_draft_module().current_draft(history) and _ADD_TO_BILL.search(text_norm)
+    ):
+        return _bill(turn, text, history)
 
     intent = _intent(tokens, text_norm)
 

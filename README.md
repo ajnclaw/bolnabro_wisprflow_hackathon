@@ -28,6 +28,7 @@ Without Docker: `pip install -r requirements.txt && python3 agent_server.py`
 
 | Say | What happens |
 |---|---|
+| `bill banao 2 oil filter 140 ke aur 10 bolt 12mm` | A **bill draft in the chat**: products, quantities, rates, tax and total. Say `aur 5 nut 12mm bhi jodo, oil filter 145 ka karo` to change it, or edit it on screen. Nothing is written until you press **Bill banao**, which makes a numbered bill (view / PDF). |
 | `2 bolt bik gaye` | Three kinds of bolt match: **tap-to-choose** buttons. Tap one and the sale is recorded. |
 | `do darjan oil filter aaye` | Hindi quantity read by the app itself: **24** added. |
 | `100 BOLT 16MM bik gaye` | Far above the usual sale of ~3: **"Sahi hai?"** with Haan / Nahi. Nothing is recorded until Haan. |

@@ -205,7 +205,9 @@ if LLM_API_KEY.startswith("your-"):
 # agent/offline.py. The AI handles everything else once a key is set.
 LLM_ENABLED = bool(LLM_API_KEY)
 
-DEFAULT_MODEL = os.environ.get("LLM_MODEL", _active_provider["default_model"])
+# An empty LLM_MODEL (docker-compose passes one when it is unset) means the
+# provider's default, not an empty model name.
+DEFAULT_MODEL = os.environ.get("LLM_MODEL", "").strip() or _active_provider["default_model"]
 
 DEFAULT_MAX_ITERATIONS = 10
 

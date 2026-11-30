@@ -79,6 +79,7 @@ from agent.import_extractor import (
     extract_from_text,
 )
 from agent import bill_render, billing, business, inventory_db
+from agent import bill_draft as bill_draft_module
 from agent import config as app_config, demo_data
 from agent.inventory_db import inventory_overview
 from agent.logger import RunLogger
@@ -930,6 +931,18 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         bill = result["output"]
+
+        # A bill drafted in the chat is closed now: later messages start a
+        # new one instead of editing this one.
+        history = histories.get(self.user)
+
+        if history and bill_draft_module.current_draft(history):
+            history.append({
+                "user_input": "[Bill banao button]",
+                "reply": f"Bill {bill['bill_number']} ban gaya, total Rs {bill['total']}.",
+                "bill_done": True,
+            })
+
         self._send_json({
             "bill": bill,
             "view_url": f"/bills/{bill['bill_id']}/view",
@@ -1054,6 +1067,17 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_transactions_undo()
         elif self.path == "/action/confirm":
             self._handle_action_confirm()
+        elif self.path == "/bill/draft/cancel":
+            # The draft card's Cancel: nothing was written; the next
+            # message starts a new bill instead of editing this one.
+            history = histories.get(self.user, [])
+            history.append({
+                "user_input": "[Bill draft cancelled]",
+                "reply": "Theek hai, yeh bill nahi banaya.",
+                "bill_done": True,
+            })
+            histories[self.user] = history
+            self._send_json({"status": "cancelled"})
         elif self.path == "/stt":
             self._handle_stt()
         elif self.path == "/feedback":
@@ -1102,6 +1126,7 @@ class Handler(BaseHTTPRequestHandler):
         undo = None
         choices = None
         confirm_action = None
+        bill_draft = None
 
         try:
             result = responder.respond(user_input, history=history)
@@ -1113,6 +1138,7 @@ class Handler(BaseHTTPRequestHandler):
             undo = result.get("undo")
             choices = result.get("choices")
             confirm_action = result.get("confirm_action")
+            bill_draft = result.get("bill_draft")
             status = "completed"
         except Exception as exc:
             reply = f"Something went wrong: {exc}"
@@ -1154,6 +1180,10 @@ class Handler(BaseHTTPRequestHandler):
         if confirm_action:
             turn["confirm_action"] = confirm_action
 
+        # The draft on screen, so "aur 3 nut bhi" can add to it.
+        if bill_draft:
+            turn["bill_draft"] = bill_draft
+
         history.append(turn)
         histories[self.user] = history
         histories[self.user] = compact_history(
@@ -1177,6 +1207,7 @@ class Handler(BaseHTTPRequestHandler):
                 "undo": undo,
                 "choices": choices,
                 "confirm_action": confirm_action,
+                "bill_draft": bill_draft,
             }
         )
 
