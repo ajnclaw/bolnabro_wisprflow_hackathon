@@ -1901,7 +1901,7 @@ def main():
             "-- without a token, every /chat, /health, and /history "
             "request would be answered to anyone on the internet, "
             "including the inventory-changing ones. Set AGENT_API_TOKEN "
-            "in .env (see .env.example) before running this."
+            "in .env (see agent/config.py) before running this, or DEMO_MODE=1."
         )
 
     server = HTTPServer((HOST, PORT), Handler)

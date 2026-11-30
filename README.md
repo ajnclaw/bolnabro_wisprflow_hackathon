@@ -185,10 +185,12 @@ Design decisions and trade-offs:
 
 ## Running it for a real shop
 
-For real use, turn demo mode off and set up sign-in (see `.env.example`):
+For real use, turn demo mode off and set up sign-in. Those settings
+(`DEMO_MODE=0`, `AGENT_API_TOKEN`, `GOOGLE_CLIENT_ID`, `ALLOWED_GOOGLE_EMAILS`,
+`SESSION_SECRET`, ...) are described in `agent/config.py`:
 
 ```bash
-cp .env.example .env     # DEMO_MODE=0, an LLM key, AGENT_API_TOKEN and/or Google sign-in
+cp .env.example .env     # then add DEMO_MODE=0, AGENT_API_TOKEN and/or Google sign-in
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python3 agent_server.py     # 0.0.0.0:8766 by default; set AGENT_HOST=127.0.0.1 behind a proxy

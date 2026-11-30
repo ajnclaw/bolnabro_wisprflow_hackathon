@@ -234,6 +234,10 @@ UNDO_WINDOW_SECONDS = int(os.environ.get("UNDO_WINDOW_MINUTES", "15")) * 60
 # ---------------------------------------------------------------------------
 
 WISPR_API_KEY = os.environ.get("WISPR_API_KEY", "").strip()
+
+# .env.example's placeholder copied as-is is the same as no key.
+if WISPR_API_KEY.startswith("your-"):
+    WISPR_API_KEY = ""
 WISPR_API_URL = os.environ.get(
     "WISPR_API_URL", "https://platform-api.wisprflow.ai/api/v1/dash/api"
 ).strip()
