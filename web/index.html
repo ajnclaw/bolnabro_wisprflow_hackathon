@@ -2467,8 +2467,8 @@
   // sends automatically once the owner stops talking.
   //
   // Two engines. When the server has Wispr Flow set up (GET /voice/config
-  // says "wispr"), the page records the owner itself, stops after a short
-  // silence, converts the recording to 16 kHz mono WAV and posts it to
+  // says "wispr"), the page records the owner itself until they tap the mic
+  // again, converts the recording to 16 kHz mono WAV and posts it to
   // /stt, which sends it to Wispr along with the shop's product names.
   // Otherwise -- or if Wispr isn't reachable -- it uses the browser's own
   // speech recognition (Chrome on Android has it). With neither, the mic
@@ -2480,15 +2480,21 @@
   let recognizer = null;
   let listening = false;
 
-  // Recording tuning. Shops are noisy: a recording only counts as speech
-  // above SPEECH_LEVEL, it ends after SILENCE_MS of quiet once speech was
-  // heard, and gives up if nothing was said within NO_SPEECH_MS.
+  // Tap to talk, tap again to send: the owner may pause to think mid-sentence
+  // ("2 oil filter... aur... 5 bolt"), so nothing stops on silence. Only a
+  // safety limit ends a forgotten recording (and sends what was said);
+  // MAX_RECORDING_MS keeps a Wispr recording under the server's 4 MB cap.
+  // Shops are noisy: a recording only counts as speech above SPEECH_LEVEL.
   const SPEECH_LEVEL = 0.025;
-  const SILENCE_MS = 1500;
-  const NO_SPEECH_MS = 6000;
-  const MAX_RECORDING_MS = 20000;
+  const MAX_RECORDING_MS = 110000;
   const MIN_SPEECH_MS = 300;
+  const LISTENING_HINT = "Sun raha hoon... bolne ke baad mic phir dabaiye";
+  const defaultPlaceholder = textInput.placeholder;
   let recording = null;
+
+  function showListeningHint(on) {
+    textInput.placeholder = on ? LISTENING_HINT : defaultPlaceholder;
+  }
 
   function updateMicVisibility() {
     micBtn.style.display = sttProvider ? "" : "none";
@@ -2542,7 +2548,6 @@
     const recorder = new MediaRecorder(stream);
     const chunks = [];
     const startedAt = Date.now();
-    let lastSpeechAt = 0;
     let speechMs = 0;
     let lastTick = startedAt;
 
@@ -2550,33 +2555,24 @@
       if (event.data && event.data.size) chunks.push(event.data);
     };
 
+    // Only measures how much was said (to catch an empty recording) and
+    // ends a forgotten one; pauses never stop it.
     const timer = setInterval(function () {
       const now = Date.now();
       analyser.getFloatTimeDomainData(samples);
       let sum = 0;
       for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
-      const level = Math.sqrt(sum / samples.length);
 
-      if (level > SPEECH_LEVEL) {
-        lastSpeechAt = now;
-        speechMs += now - lastTick;
-      }
+      if (Math.sqrt(sum / samples.length) > SPEECH_LEVEL) speechMs += now - lastTick;
 
       lastTick = now;
 
-      const heard = speechMs >= MIN_SPEECH_MS;
-
-      if (
-        (heard && now - lastSpeechAt > SILENCE_MS) ||
-        (!heard && now - startedAt > NO_SPEECH_MS) ||
-        now - startedAt > MAX_RECORDING_MS
-      ) {
-        stopWisprRecording();
-      }
+      if (now - startedAt > MAX_RECORDING_MS) stopWisprRecording();
     }, 100);
 
     recorder.onstop = async function () {
       clearInterval(timer);
+      showListeningHint(false);
       stream.getTracks().forEach(function (track) { track.stop(); });
       meterContext.close().catch(function () {});
       const heard = speechMs >= MIN_SPEECH_MS;
@@ -2604,6 +2600,7 @@
     recording = { recorder: recorder };
     recorder.start();
     setMicState("listening");
+    showListeningHint(true);
   }
 
   function stopWisprRecording() {
@@ -2713,30 +2710,118 @@
     sendMessage();
   }
 
+  // The browser's recognizer, tap to talk / tap again to send. Chrome ends a
+  // recognition session by itself after a quiet spell even in continuous
+  // mode, so while the owner hasn't tapped again it is quietly restarted and
+  // the words so far are kept. What's heard shows in the message box live.
+  let heardFinal = "";
+  let heardInterim = "";
+  let stopRequested = false;
+  let listenStartedAt = 0;
+  let listenTimer = null;
+
+  function heardSoFar() {
+    return (heardFinal + " " + heardInterim).replace(/\s+/g, " ").trim();
+  }
+
+  function startBrowserListening() {
+    heardFinal = "";
+    heardInterim = "";
+    stopRequested = false;
+    listening = true;
+    listenStartedAt = Date.now();
+    textInput.value = "";
+    setMicState("listening");
+    showListeningHint(true);
+    listenTimer = setTimeout(stopBrowserListening, MAX_RECORDING_MS);
+
+    try {
+      recognizer.start();
+    } catch (err) {
+      // Already started; the running session carries on.
+    }
+  }
+
+  function stopBrowserListening() {
+    if (!listening) return;
+    stopRequested = true;
+    clearTimeout(listenTimer);
+
+    try {
+      recognizer.stop();
+    } catch (err) {
+      finishBrowserListening();
+    }
+  }
+
+  function finishBrowserListening() {
+    listening = false;
+    clearTimeout(listenTimer);
+    setMicState("idle");
+    showListeningHint(false);
+
+    const text = heardSoFar();
+
+    if (!text) {
+      textInput.value = "";
+      sayCouldNotHear("Kuch sunai nahi diya. Phir se boliye?");
+      return;
+    }
+
+    textInput.value = text;
+    nextMessageIsVoice = true;
+    sendMessage();
+  }
+
   if (SpeechRecognitionApi) {
     recognizer = new SpeechRecognitionApi();
     recognizer.lang = "en-IN";
-    recognizer.interimResults = false;
-    recognizer.continuous = false;
+    recognizer.interimResults = true;
+    recognizer.continuous = true;
 
     recognizer.onresult = function (event) {
-      const transcript = event.results[0][0].transcript;
-      textInput.value = transcript;
-      nextMessageIsVoice = true;
-      sendMessage();
+      let interim = "";
+
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const piece = event.results[i][0].transcript;
+
+        if (event.results[i].isFinal) {
+          heardFinal += " " + piece;
+        } else {
+          interim += " " + piece;
+        }
+      }
+
+      heardInterim = interim;
+      textInput.value = heardSoFar();
     };
 
     recognizer.onerror = function (event) {
-      if (event.error === "no-speech") {
-        sayCouldNotHear("Kuch sunai nahi diya. Phir se boliye?");
-      } else {
-        addMessage("error", "Voice input error: " + event.error);
-      }
+      // A quiet spell ("no-speech") or a dropped session is normal while
+      // the owner is thinking; onend restarts it. Anything else is real.
+      if (event.error === "no-speech" || event.error === "aborted") return;
+
+      stopRequested = true;
+      addMessage("error", "Voice input error: " + event.error);
     };
 
     recognizer.onend = function () {
-      listening = false;
-      setMicState("idle");
+      if (!listening) return;
+
+      if (!stopRequested && Date.now() - listenStartedAt < MAX_RECORDING_MS) {
+        // Ended on its own mid-thought: keep what was heard, listen on.
+        heardFinal = heardSoFar();
+        heardInterim = "";
+
+        try {
+          recognizer.start();
+          return;
+        } catch (err) {
+          // Couldn't restart: send what we have.
+        }
+      }
+
+      finishBrowserListening();
     };
   }
 
@@ -2753,13 +2838,10 @@
     if (!recognizer) return;
 
     if (listening) {
-      recognizer.stop();
-      return;
+      stopBrowserListening();
+    } else {
+      startBrowserListening();
     }
-
-    listening = true;
-    setMicState("listening");
-    recognizer.start();
   });
 
   updateMicVisibility();
@@ -2902,8 +2984,9 @@
 
     const el = addMessage(
       "assistant",
-      "Namaste! Yeh ek demo dukaan hai, sample stock ke saath. Mic dabaakar Hindi, " +
-      "English ya Hinglish mein boliye, ya type kijiye. Yeh try kijiye:"
+      "Namaste! Yeh ek demo dukaan hai, sample stock ke saath. Mic dabaiye, Hindi, " +
+      "English ya Hinglish mein aaram se boliye, phir mic dobara dabaiye -- message chala jayega. " +
+      "Ya type kijiye. Yeh try kijiye:"
     );
     const body = el.querySelector(".msg-body");
     const row = document.createElement("div");
