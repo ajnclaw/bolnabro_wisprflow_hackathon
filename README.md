@@ -69,10 +69,11 @@ model alone:
 ## What was built during the hackathon
 
 See the git history: the first commit is the app as it was before the
-hackathon; everything after is hackathon work (about 4,400 lines):
-Hindi quantity parser, large-quantity check, tap-to-choose, one-tap Undo,
-product aliases, Wispr Flow speech-to-text, the keyless command reader, demo
-mode with sample data, Docker setup, and 69 new tests (314 in total).
+hackathon; everything after is hackathon work (about 5,000 lines: 3,500 of
+app code, 1,200 of tests): Hindi quantity parser, large-quantity check,
+tap-to-choose, one-tap Undo, product aliases, bills by voice with a review
+card, tap-to-talk mic, Wispr Flow speech-to-text, the keyless command reader,
+demo mode with sample data, Docker setup, and 87 new tests (332 in total).
 
 ```bash
 python3 -m unittest discover -s tests     # run from a scratch folder; see tests/
