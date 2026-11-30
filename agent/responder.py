@@ -1,10 +1,18 @@
 import re
 from datetime import datetime
 
-from . import inventory_db
+from . import inventory_db, quantities
 from .config import DEFAULT_MAX_ITERATIONS, DEFAULT_MODEL
 from .llm_client import chat
-from .tools import TOOL_SCHEMAS, ToolManager, tool_result
+from .tools import TOOL_SCHEMAS, ToolManager, resolve_quantity, tool_result
+
+# Writes the owner can take back with the Undo button under the reply.
+UNDOABLE_TOOLS = {"record_sale", "record_restock", "adjust_stock"}
+
+# Writes that ask "300 bolt? Sahi hai?" when the quantity is unusually big.
+CONFIRMABLE_TOOLS = {"record_sale", "record_restock"}
+
+MAX_CHOICES = 8
 
 # The only tool names the model may run: the ones it is given a schema for.
 MODEL_TOOL_NAMES = {schema["function"]["name"] for schema in TOOL_SCHEMAS}
@@ -154,6 +162,35 @@ which is confusing and wrong. If you'd rather not show an unrelated
 broad list at all, don't make the fallback call -- just say the exact
 item wasn't found and ask what they meant, with no table.
 
+Quantities: the owner often says them in Hindi words ("do darjan" = 24,
+"dedh sau" = 150, "aadha" = 0.5, "teen sau pachaas" = 350). When they do,
+pass the words as quantity_spoken on record_sale/record_restock as well as
+your number in quantity -- the app converts the words itself. If the
+message comes with a note of already-converted quantities, use those
+numbers. Always say the final number back in your reply.
+
+Which product: when the owner's words could mean more than one product
+(search_items found several plausible matches -- "bolt" matching 10mm,
+12mm and 16mm), call ask_which_item with the exact names and a short
+question ("Kaunsa bolt?") instead of guessing or listing them in prose.
+Their answer -- a tap on one of the buttons, or spoken -- arrives as the
+next message; then carry out the original request for that product.
+
+Unusually large quantities: if record_sale or record_restock comes back
+saying the quantity needs the owner's confirmation, the app asks them
+itself. Only if the owner then clearly says yes to that same item and
+quantity, call the tool again with the same values and confirmed=true.
+Never set confirmed=true on your own.
+
+Other names: shops call products by their own names ("patta" for a
+V-belt). When the owner tells you such a name, save it with add_alias
+(after search_items finds the product) and say what was saved; search
+then finds the product by that name too. remove_alias forgets one.
+
+Speech recognition can mishear. If a message looks garbled or makes no
+sense for a shop, say you didn't catch it and ask them to say it again
+("Samajh nahi aaya, phir se boliye?") rather than guessing.
+
 Recent conversation history may be included for context; use it only
 to understand what was discussed, not as something to repeat back.
 """
@@ -228,6 +265,64 @@ def format_history(history, max_turns=5):
     return "\n".join(lines)
 
 
+def _pending_confirmation(history):
+    """The "unusually large quantity" question the previous turn asked, if
+    any: only a yes to exactly that may record it with confirmed=true."""
+    regular = [turn for turn in (history or []) if "summary" not in turn]
+
+    if not regular:
+        return None
+
+    return regular[-1].get("confirm_action")
+
+
+def _matches_confirmation(pending, tool_name, arguments):
+    if not pending or pending.get("tool") != tool_name:
+        return False
+
+    asked = pending.get("arguments") or {}
+
+    if asked.get("item") != arguments.get("item"):
+        return False
+
+    amount, error = resolve_quantity(arguments.get("quantity"), arguments.get("quantity_spoken"))
+
+    return error is None and amount == asked.get("quantity")
+
+
+def _confirmation_question(details):
+    """Built in code, like the add_item and start_sale replies: the model
+    must not word (or skip) a question that guards a stock write."""
+    amount = quantities.format_quantity(details["quantity"])
+    kind = "sale" if details["type"] == "sale" else "restock"
+    usual = ""
+
+    if details.get("typical"):
+        usual = f" (aam taur par {quantities.format_quantity(details['typical'])})"
+
+    return f"{amount} {details['item']}? Yeh aam {kind} se kaafi zyada hai{usual}. Sahi hai?"
+
+
+def _undo_entry(tool_name, output):
+    if not isinstance(output, dict) or not output.get("transaction_id"):
+        return None
+
+    item = output.get("item")
+    fmt = quantities.format_quantity
+
+    if tool_name == "record_sale":
+        label = f"{fmt(output['sold'])} {item} sale (stock ab {fmt(output['new_quantity'])})"
+    elif tool_name == "record_restock":
+        label = f"{fmt(output['restocked'])} {item} restock (stock ab {fmt(output['new_quantity'])})"
+    else:
+        label = f"{item} stock {fmt(output['previous_quantity'])} -> {fmt(output['new_quantity'])}"
+
+    return {"transaction_id": output["transaction_id"], "label": label}
+
+
+READ_ONLY_TOOLS = {"search_items", "check_stock", "list_inventory", "list_low_stock", "sales_report"}
+
+
 class Responder:
     """
     The entire agent: one conversational tool-calling loop, no separate
@@ -256,10 +351,22 @@ class Responder:
     ):
         history_text = format_history(history)
 
+        # "do darjan" / "dedh sau": hand the model the number the app's own
+        # parser reads, next to the owner's words, instead of trusting it to
+        # do the arithmetic. The tools convert quantity_spoken again anyway.
+        message = user_input
+        phrases = quantities.find_quantity_phrases(user_input)
+
+        if phrases:
+            notes = ", ".join(
+                f"'{phrase}' = {quantities.format_quantity(value)}" for phrase, value in phrases
+            )
+            message = f"{user_input}\n(Quantities said in words above, already converted: {notes})"
+
         if history_text:
-            prompt = f"{history_text}\n\nNew message: {user_input}"
+            prompt = f"{history_text}\n\nNew message: {message}"
         else:
-            prompt = user_input
+            prompt = message
 
         current_time = datetime.now().astimezone().isoformat()
 
@@ -270,6 +377,8 @@ class Responder:
             },
             {"role": "user", "content": prompt},
         ]
+
+        pending_confirmation = _pending_confirmation(history)
 
         # Tracks the most recent item the conversation actually looked
         # up, so a picture can ride along with the text reply when one
@@ -289,6 +398,25 @@ class Responder:
         # text -- see the "don't enumerate" rule in SYSTEM_PROMPT.
         last_item_list = None
 
+        # Sales/restocks/corrections made this turn, for the Undo button.
+        undo_entries = []
+        wrote_something = False
+        last_lookup_was_search = False
+
+        def finish(reply, **extra):
+            result = {
+                "reply": reply,
+                "image_path": last_item_image,
+                "items": last_item_list,
+                "pending_new_item": None,
+                "ui_action": None,
+                "undo": list(undo_entries) or None,
+                "choices": None,
+                "confirm_action": None,
+            }
+            result.update(extra)
+            return result
+
         for iteration in range(max_iterations):
             response = chat(
                 "responder",
@@ -303,15 +431,28 @@ class Responder:
             tool_calls = response.message.tool_calls
 
             if not tool_calls:
-                return {
-                    "reply": strip_image_paths(
-                        strip_markdown(response.message.content or "")
-                    ),
-                    "image_path": last_item_image,
-                    "items": last_item_list,
-                    "pending_new_item": None,
-                    "ui_action": None,
-                }
+                reply = strip_image_paths(strip_markdown(response.message.content or ""))
+                choices = None
+
+                # Backstop for the ask_which_item rule: the model asked
+                # "which one?" in prose right after a search that found a
+                # handful of products, and changed nothing. Offer those
+                # products as buttons anyway, so the owner taps instead of
+                # having to say a long part name.
+                if (
+                    "?" in reply
+                    and not wrote_something
+                    and last_lookup_was_search
+                    and last_item_list
+                    and 2 <= len(last_item_list) <= MAX_CHOICES
+                ):
+                    choices = [
+                        {"label": item["name"], "message": item["name"]}
+                        for item in last_item_list
+                        if item.get("name")
+                    ]
+
+                return finish(reply, choices=choices)
 
             for tool_call in tool_calls:
                 tool_name = tool_call.function.name
@@ -332,16 +473,13 @@ class Responder:
                             {"success": True, "output": "sale panel opened"},
                         )
 
-                    return {
-                        "reply": (
-                            "Sale panel ready hai. Kaunsa product bika? Naam type karo "
-                            "ya bolo, main milte-julte items dikhata hoon."
-                        ),
-                        "image_path": None,
-                        "items": None,
-                        "pending_new_item": None,
-                        "ui_action": {"type": "open_sale", "query": hint},
-                    }
+                    return finish(
+                        "Sale panel ready hai. Kaunsa product bika? Naam type karo "
+                        "ya bolo, main milte-julte items dikhata hoon.",
+                        image_path=None,
+                        items=None,
+                        ui_action={"type": "open_sale", "query": hint},
+                    )
 
                 if tool_name == "add_item":
                     # A brand-new product needs the owner's explicit
@@ -371,16 +509,59 @@ class Responder:
                     if arguments.get("cost_price") is not None:
                         details.append(f"cost price Rs {arguments['cost_price']}")
 
-                    return {
-                        "reply": (
-                            "Naya item add karne se pehle ek baar confirm kar lo -- "
-                            + ", ".join(details)
-                            + ". Neeche accept ya reject kar sakte ho."
-                        ),
-                        "image_path": last_item_image,
-                        "items": last_item_list,
-                        "pending_new_item": arguments,
-                    }
+                    return finish(
+                        "Naya item add karne se pehle ek baar confirm kar lo -- "
+                        + ", ".join(details)
+                        + ". Neeche accept ya reject kar sakte ho.",
+                        pending_new_item=arguments,
+                    )
+
+                if tool_name == "ask_which_item":
+                    # "Kaunsa bolt?" as buttons. Only real product names of
+                    # this business become buttons: a tap sends that exact
+                    # name back as the owner's next message.
+                    args = arguments if isinstance(arguments, dict) else {}
+                    options = args.get("options") if isinstance(args.get("options"), list) else []
+                    valid = inventory_db.existing_item_names(options[:MAX_CHOICES])
+                    question = args.get("question") if isinstance(args.get("question"), str) else ""
+                    question = strip_markdown(question.strip())[:200] or "Kaunsa product?"
+
+                    if self.logger:
+                        self.logger.log_tool_call(
+                            "ask_which_item", {"question": question, "options": options[:MAX_CHOICES]},
+                            {"success": len(valid) >= 2, "output": valid},
+                        )
+
+                    if len(valid) >= 2:
+                        return finish(
+                            question,
+                            choices=[{"label": name, "message": name} for name in valid],
+                        )
+
+                    messages.append({
+                        "role": "tool",
+                        "tool_name": tool_name,
+                        "content": str(tool_result(
+                            success=False,
+                            error=(
+                                "ask_which_item needs at least two exact product names "
+                                "from search_items. Search first; if only one product "
+                                "matches, use that one."
+                            ),
+                        )),
+                    })
+                    continue
+
+                if (
+                    tool_name in CONFIRMABLE_TOOLS
+                    and isinstance(arguments, dict)
+                    and arguments.get("confirmed") is True
+                    and not _matches_confirmation(pending_confirmation, tool_name, arguments)
+                ):
+                    # The model may only skip the large-quantity question
+                    # when the owner's last turn answered exactly that
+                    # question. Otherwise the check runs as usual.
+                    arguments = {**arguments, "confirmed": False}
 
                 if tool_name not in MODEL_TOOL_NAMES:
                     # Only tools the model was actually offered may run. Some
@@ -394,8 +575,40 @@ class Responder:
                 else:
                     result = self.tool_manager.execute(tool_name, arguments)
 
+                if result.get("needs_confirmation") and isinstance(result.get("output"), dict):
+                    # "300 bolt? Sahi hai?" -- nothing was recorded. The
+                    # owner answers with the buttons (POST /action/confirm)
+                    # or by saying yes, which the next turn checks against
+                    # this exact item and quantity.
+                    details = result["output"]
+                    confirm_arguments = {
+                        key: arguments[key]
+                        for key in ("unit_price", "unit_cost", "note")
+                        if isinstance(arguments, dict) and arguments.get(key) is not None
+                    }
+                    confirm_arguments.update(item=details["item"], quantity=details["quantity"])
+                    question = _confirmation_question(details)
+
+                    return finish(
+                        question,
+                        confirm_action={
+                            "tool": tool_name,
+                            "arguments": confirm_arguments,
+                            "question": question,
+                        },
+                    )
+
                 if result.get("success"):
                     output = result.get("output")
+
+                    if tool_name not in READ_ONLY_TOOLS:
+                        wrote_something = True
+
+                    if tool_name in UNDOABLE_TOOLS:
+                        entry = _undo_entry(tool_name, output)
+
+                        if entry:
+                            undo_entries.append(entry)
 
                     # A single product gets the same table as several, not
                     # just its picture: the table is what the owner taps
@@ -405,6 +618,7 @@ class Responder:
                     if tool_name == "check_stock" and isinstance(output, dict):
                         last_item_image = output.get("image_path") or last_item_image
                         last_item_list = [output]
+                        last_lookup_was_search = False
                     elif tool_name in (
                         "search_items",
                         "list_inventory",
@@ -416,6 +630,7 @@ class Responder:
                             )
                         if output:
                             last_item_list = output
+                            last_lookup_was_search = tool_name == "search_items"
                     elif tool_name in ITEM_CHANGING_TOOLS and last_item_list:
                         # The table was filled by a lookup made BEFORE this
                         # change (search, then record the sale), so as it
@@ -431,12 +646,7 @@ class Responder:
                     }
                 )
 
-        return {
-            "reply": (
-                "I wasn't able to finish looking into that -- "
-                "could you rephrase or try again?"
-            ),
-            "image_path": last_item_image,
-            "items": last_item_list,
-            "pending_new_item": None,
-        }
+        return finish(
+            "I wasn't able to finish looking into that -- "
+            "could you rephrase or try again?"
+        )

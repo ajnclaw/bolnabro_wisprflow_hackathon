@@ -354,11 +354,36 @@ def _ensure_schema(conn):
             "business_id": f"INTEGER NOT NULL DEFAULT {config.LEGACY_BUSINESS_ID}",
             "user_email": "TEXT",
             "bill_id": "INTEGER",
+            # Set on an Undo entry: the id of the entry it cancels out.
+            "reverses_id": "INTEGER",
         },
     )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_transactions_business "
         "ON transactions (business_id, created_at)"
+    )
+    # An entry can be undone once, even if two Undo taps race.
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_reverses "
+        "ON transactions (reverses_id) WHERE reverses_id IS NOT NULL"
+    )
+
+    # Other names the owner uses for a product ("patta" for a V-belt), so a
+    # spoken name finds it. alias_key is the alias lowercased with spaces
+    # removed: one alias means one product within a business.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS item_aliases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            business_id INTEGER NOT NULL,
+            item_id INTEGER NOT NULL REFERENCES items(id),
+            alias TEXT NOT NULL,
+            alias_key TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            created_by TEXT,
+            UNIQUE (business_id, alias_key)
+        )
+        """
     )
 
     conn.execute(
@@ -779,24 +804,44 @@ def search_items(query):
             "SELECT * FROM items WHERE business_id = ? ORDER BY name",
             (current_business_id(),),
         ).fetchall()
+        aliases = _aliases_by_item(conn)
+
+    def matches_text(text):
+        text_lower = text.lower()
+        text_collapsed = re.sub(r"\s+", "", text_lower)
+
+        return (
+            query_lower in text_lower
+            or text_lower in query_lower
+            or query_collapsed in text_collapsed
+            or text_collapsed in query_collapsed
+        )
 
     matches = []
 
     for row in rows:
-        name_lower = row["name"].lower()
         category_lower = (row["category"] or "").lower()
-        name_collapsed = re.sub(r"\s+", "", name_lower)
 
+        # Another name the owner taught the app ("patta" for a V-belt)
+        # finds the product the same way its stored name does.
         if (
-            query_lower in name_lower
+            matches_text(row["name"])
             or query_lower in category_lower
-            or name_lower in query_lower
-            or query_collapsed in name_collapsed
-            or name_collapsed in query_collapsed
+            or any(matches_text(alias) for alias in aliases.get(row["id"], ()))
         ):
             matches.append(row)
 
-    return [_item_row_to_dict(row) for row in matches]
+    results = []
+
+    for row in matches:
+        item = _item_row_to_dict(row)
+
+        if aliases.get(row["id"]):
+            item["aliases"] = aliases[row["id"]]
+
+        results.append(item)
+
+    return results
 
 
 def suggest_items(query, limit=12):
@@ -829,16 +874,19 @@ def suggest_items(query, limit=12):
     return [item for _, item in ordered[:limit]]
 
 
-def _apply_transaction(conn, item_row, delta, txn_type, unit_price, note, created_at, bill_id=None):
+def _apply_transaction(
+    conn, item_row, delta, txn_type, unit_price, note, created_at, bill_id=None, reverses_id=None,
+):
     new_quantity = item_row["current_quantity"] + delta
 
     cursor = conn.execute(
         "INSERT INTO transactions "
-        "(business_id, item_id, type, quantity_delta, unit_price, note, created_at, user_email, bill_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "(business_id, item_id, type, quantity_delta, unit_price, note, created_at, user_email, "
+        " bill_id, reverses_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             item_row["business_id"], item_row["id"], txn_type, delta, unit_price,
-            note, created_at, current_actor(), bill_id,
+            note, created_at, current_actor(), bill_id, reverses_id,
         ),
     )
 
@@ -864,7 +912,7 @@ def record_sale(item_name, quantity, unit_price=None, note=None):
                 f"If the stock count itself is wrong, use adjust_stock instead."
             )
 
-        new_quantity, _ = _apply_transaction(
+        new_quantity, transaction_id = _apply_transaction(
             conn, item_row, -quantity, "sale", unit_price, note, _now(),
         )
 
@@ -873,6 +921,7 @@ def record_sale(item_name, quantity, unit_price=None, note=None):
         "sold": quantity,
         "unit_price": unit_price,
         "new_quantity": new_quantity,
+        "transaction_id": transaction_id,
     }
 
 
@@ -883,7 +932,7 @@ def record_restock(item_name, quantity, unit_cost=None, note=None):
     with _connect() as conn:
         item_row = _get_item_row(conn, item_name)
 
-        new_quantity, _ = _apply_transaction(
+        new_quantity, transaction_id = _apply_transaction(
             conn, item_row, quantity, "restock", unit_cost, note, _now(),
         )
 
@@ -892,6 +941,7 @@ def record_restock(item_name, quantity, unit_cost=None, note=None):
         "restocked": quantity,
         "unit_cost": unit_cost,
         "new_quantity": new_quantity,
+        "transaction_id": transaction_id,
     }
 
 
@@ -907,7 +957,7 @@ def adjust_stock(item_name, new_quantity, reason):
         previous_quantity = item_row["current_quantity"]
         delta = new_quantity - previous_quantity
 
-        _apply_transaction(
+        _, transaction_id = _apply_transaction(
             conn, item_row, delta, "adjustment", None, reason, _now(),
         )
 
@@ -916,6 +966,7 @@ def adjust_stock(item_name, new_quantity, reason):
         "previous_quantity": previous_quantity,
         "new_quantity": new_quantity,
         "reason": reason,
+        "transaction_id": transaction_id,
     }
 
 
@@ -1049,6 +1100,8 @@ def sales_report(since_iso):
             "SELECT t.*, i.name as item_name FROM transactions t "
             "JOIN items i ON i.id = t.item_id AND i.business_id = t.business_id "
             "WHERE t.business_id = ? AND t.type = 'sale' AND t.created_at >= ? "
+            # A sale cancelled with Undo didn't happen.
+            "AND NOT EXISTS (SELECT 1 FROM transactions u WHERE u.reverses_id = t.id) "
             "ORDER BY t.created_at",
             (current_business_id(), since_iso),
         ).fetchall()
@@ -1079,3 +1132,288 @@ def sales_report(since_iso):
         "total_revenue": total_revenue if revenue_known else None,
         "by_item": by_item,
     }
+
+
+# ---------------------------------------------------------------------------
+# Other names for a product (aliases)
+# ---------------------------------------------------------------------------
+
+MAX_ALIAS_LENGTH = 60
+
+
+def _alias_key(text):
+    return re.sub(r"\s+", "", (text or "").lower())
+
+
+def _aliases_by_item(conn):
+    rows = conn.execute(
+        "SELECT item_id, alias FROM item_aliases WHERE business_id = ? ORDER BY id",
+        (current_business_id(),),
+    ).fetchall()
+
+    aliases = {}
+
+    for row in rows:
+        aliases.setdefault(row["item_id"], []).append(row["alias"])
+
+    return aliases
+
+
+def add_alias(item_name, alias):
+    """
+    Teaches the app another name the owner uses for a product, e.g. "patta"
+    for "V-BELT A-42". After this, searching (by voice or typing) for the
+    alias finds the product. Nothing about the product itself changes.
+    """
+    alias = re.sub(r"\s+", " ", (alias or "").strip())
+
+    if not alias:
+        raise ValueError("The other name can't be empty.")
+
+    if len(alias) > MAX_ALIAS_LENGTH:
+        raise ValueError(f"Keep the other name under {MAX_ALIAS_LENGTH} characters.")
+
+    key = _alias_key(alias)
+
+    with _connect() as conn:
+        item_row = _get_item_row(conn, item_name)  # raises ItemNotFound if missing
+
+        for row in conn.execute(
+            "SELECT name FROM items WHERE business_id = ?", (current_business_id(),)
+        ).fetchall():
+            if _alias_key(row["name"]) == key:
+                raise DuplicateItem(
+                    f"'{alias}' is already the name of a product ('{row['name']}'), "
+                    f"so it can't also be another name for '{item_name}'."
+                )
+
+        existing = conn.execute(
+            "SELECT a.item_id, i.name FROM item_aliases a JOIN items i ON i.id = a.item_id "
+            "WHERE a.business_id = ? AND a.alias_key = ?",
+            (current_business_id(), key),
+        ).fetchone()
+
+        if existing:
+            if existing["item_id"] == item_row["id"]:
+                return {"item": item_name, "alias": alias, "already_saved": True}
+
+            raise DuplicateItem(
+                f"'{alias}' already means '{existing['name']}'. Remove it from that "
+                f"product first if it should mean '{item_name}' instead."
+            )
+
+        conn.execute(
+            "INSERT INTO item_aliases (business_id, item_id, alias, alias_key, created_at, created_by) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (current_business_id(), item_row["id"], alias, key, _now(), current_actor()),
+        )
+
+    return {"item": item_name, "alias": alias}
+
+
+def remove_alias(alias):
+    key = _alias_key(alias)
+
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT a.id, a.alias, i.name FROM item_aliases a JOIN items i ON i.id = a.item_id "
+            "WHERE a.business_id = ? AND a.alias_key = ?",
+            (current_business_id(), key),
+        ).fetchone()
+
+        if row is None:
+            raise ValueError(f"No product has the other name '{alias}'.")
+
+        conn.execute(
+            "DELETE FROM item_aliases WHERE id = ? AND business_id = ?",
+            (row["id"], current_business_id()),
+        )
+
+    return {"item": row["name"], "removed_alias": row["alias"]}
+
+
+def vocabulary(limit=400):
+    """Product names and their other names, for the speech recogniser's
+    word list (shop product names are exactly what it would mishear)."""
+    with _connect() as conn:
+        names = [
+            row["name"] for row in conn.execute(
+                "SELECT name FROM items WHERE business_id = ? ORDER BY name",
+                (current_business_id(),),
+            ).fetchall()
+        ]
+        aliases = [
+            row["alias"] for row in conn.execute(
+                "SELECT alias FROM item_aliases WHERE business_id = ? ORDER BY id",
+                (current_business_id(),),
+            ).fetchall()
+        ]
+
+    words = []
+    seen = set()
+
+    for word in aliases + names:
+        if word.lower() not in seen:
+            seen.add(word.lower())
+            words.append(word)
+
+    return words[:limit]
+
+
+def existing_item_names(names):
+    """The ones among `names` that are real products of this business, in
+    the given order, each once."""
+    with _connect() as conn:
+        stored = {
+            row["name"] for row in conn.execute(
+                "SELECT name FROM items WHERE business_id = ?", (current_business_id(),)
+            ).fetchall()
+        }
+
+    result = []
+
+    for name in names:
+        if isinstance(name, str) and name in stored and name not in result:
+            result.append(name)
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# How big a sale or restock usually is, for the "300 bolt? Sahi hai?" check
+# ---------------------------------------------------------------------------
+
+def quantity_context(item_name, txn_type, history=20):
+    """
+    The item's current stock and the usual size of one sale (or restock):
+    the median of its last `history` entries of that type, not counting
+    ones that were undone. `typical` is None with no history.
+    """
+    if txn_type not in ("sale", "restock"):
+        raise ValueError(f"Unknown entry type: {txn_type}")
+
+    with _connect() as conn:
+        item_row = _get_item_row(conn, item_name)  # raises ItemNotFound if missing
+
+        rows = conn.execute(
+            "SELECT ABS(t.quantity_delta) AS q FROM transactions t "
+            "WHERE t.business_id = ? AND t.item_id = ? AND t.type = ? "
+            "AND NOT EXISTS (SELECT 1 FROM transactions u WHERE u.reverses_id = t.id) "
+            "ORDER BY t.created_at DESC LIMIT ?",
+            (current_business_id(), item_row["id"], txn_type, history),
+        ).fetchall()
+
+    quantities = sorted(row["q"] for row in rows if row["q"])
+    typical = None
+
+    if quantities:
+        middle = len(quantities) // 2
+        typical = (
+            quantities[middle]
+            if len(quantities) % 2
+            else (quantities[middle - 1] + quantities[middle]) / 2
+        )
+
+    return {
+        "current_quantity": item_row["current_quantity"],
+        "unit": item_row["unit"],
+        "typical": typical,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Undo
+# ---------------------------------------------------------------------------
+
+def undo_transactions(transaction_ids, max_age_seconds):
+    """
+    Cancels sales, restocks and corrections the owner just made, by writing
+    a NEW correction entry for each that puts the stock back. Nothing is
+    deleted: the ledger keeps both the mistake and its undo. All or nothing:
+    if any one can't be undone, none is.
+
+    Refused: an entry from a bill (bills are fixed records; correct those
+    with a new entry), an Undo entry itself, one already undone, one older
+    than max_age_seconds, or one whose undo would make stock negative.
+    """
+    if not transaction_ids or not isinstance(transaction_ids, (list, tuple)):
+        raise ValueError("Nothing to undo.")
+
+    if len(transaction_ids) > 20:
+        raise ValueError("Too many entries to undo at once.")
+
+    ids = []
+
+    for value in transaction_ids:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"Invalid entry id: {value!r}")
+
+        if value not in ids:
+            ids.append(value)
+
+    now = datetime.now(timezone.utc)
+    business_id = current_business_id()
+    results = []
+
+    with _connect() as conn:
+        for txn_id in ids:
+            txn = conn.execute(
+                "SELECT * FROM transactions WHERE id = ? AND business_id = ?",
+                (txn_id, business_id),
+            ).fetchone()
+
+            if txn is None:
+                raise ValueError(f"Entry {txn_id} not found.")
+
+            if txn["bill_id"] is not None:
+                raise ValueError(
+                    "This sale is part of a bill, and a bill can't be undone. "
+                    "Record a correction instead."
+                )
+
+            if txn["reverses_id"] is not None:
+                raise ValueError("That entry is itself an undo.")
+
+            if conn.execute(
+                "SELECT 1 FROM transactions WHERE reverses_id = ?", (txn_id,)
+            ).fetchone():
+                raise ValueError("Already undone.")
+
+            created_at = datetime.fromisoformat(txn["created_at"])
+
+            if created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+
+            age = (now - created_at).total_seconds()
+
+            if age > max_age_seconds:
+                raise ValueError(
+                    "Too late to undo this one. Correct the stock with a new entry instead."
+                )
+
+            item_row = conn.execute(
+                "SELECT * FROM items WHERE id = ? AND business_id = ?",
+                (txn["item_id"], business_id),
+            ).fetchone()
+
+            if item_row["current_quantity"] - txn["quantity_delta"] < 0:
+                raise ValueError(
+                    f"Can't undo: '{item_row['name']}' has already been sold since, "
+                    f"so the stock would go below zero."
+                )
+
+            new_quantity, undo_id = _apply_transaction(
+                conn, item_row, -txn["quantity_delta"], "adjustment", None,
+                f"Undo of {txn['type']} #{txn_id}", _now(), reverses_id=txn_id,
+            )
+
+            results.append({
+                "transaction_id": txn_id,
+                "undo_transaction_id": undo_id,
+                "item": item_row["name"],
+                "type": txn["type"],
+                "quantity_change": -txn["quantity_delta"],
+                "new_quantity": new_quantity,
+            })
+
+    return results

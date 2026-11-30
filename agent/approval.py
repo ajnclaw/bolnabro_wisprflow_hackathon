@@ -27,6 +27,8 @@ class ApprovalPolicy:
         "record_sale",
         "record_restock",
         "adjust_stock",
+        "add_alias",
+        "remove_alias",
     }
 
     def requires_approval(self, tool_name):

@@ -34,6 +34,21 @@ anything that changes the catalog**.
   its operators in the app. A system admin approves new businesses.
 - **Observability.** Per-request traces, token/cost tracking, a saved
   transcript, and failure/reject-rate stats (`/usage`, `/transcript`, `/stats`).
+- **Voice safety nets.** Built for a noisy shop and Hinglish speech:
+  - Hindi quantities in words ("do darjan" = 24, "dedh sau" = 150) are
+    converted by the app's own parser (`agent/quantities.py`), not left to the model.
+  - An unusually large sale or restock ("300 bolt?") waits for the owner's
+    yes, shown as Haan/Nahi buttons.
+  - When a phrase matches several products ("bolt"), they appear as tap-to-choose buttons.
+  - Every sale, restock or correction made in chat gets a one-tap **Undo**,
+    which writes a correction entry and never deletes anything.
+  - The owner can teach the app their own names for products ("isko patta
+    bolte hain"), and search, the sale panel and speech recognition all use them.
+- **Wispr Flow speech-to-text.** With `WISPR_API_KEY` set, the mic records
+  the owner and the server sends the audio to Wispr Flow, with Hindi and
+  English as expected languages and the shop's product names as its
+  dictionary. Without it, the browser's own recognition is used. Replies
+  are read aloud by the browser's Hindi voice (Wispr has no text-to-speech).
 
 ## Architecture
 
@@ -285,6 +300,10 @@ POST   /import/confirm        {"items": [...]} -> applies reviewed items
 POST   /import/cancel         rejection signal for monitoring
 POST   /item/confirm-add      accept an agent-proposed new item
 POST   /item/reject-add       reject it
+POST   /transactions/undo     {"transaction_ids": [...]} the Undo button: correction entries, nothing deleted
+POST   /action/confirm        {"tool": "record_sale"|"record_restock", "arguments"} the "Haan" button
+GET    /voice/config          {"stt": "wispr"|"browser", "tts": "browser"}
+POST   /stt                   {"audio_base64": 16 kHz mono WAV} -> {"text"} via Wispr Flow (503 if not set up)
 POST   /inventory/adjust-stock, /inventory/set-price   inline table edits
 DELETE /history               clear conversation history
 GET    /usage /transcript /stats   cost, saved chats, failure rates (admins / bearer token)

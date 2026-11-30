@@ -42,6 +42,7 @@ os.environ.setdefault("AGENT_AUTO_APPROVE", "1")
 
 import json
 import re
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -60,6 +61,7 @@ from agent.config import (
     PROJECT_ROOT,
     SESSION_SECRET,
     SESSION_TTL_SECONDS,
+    UNDO_WINDOW_SECONDS,
 )
 from agent.google_auth import (
     SESSION_COOKIE,
@@ -78,8 +80,8 @@ from agent.import_extractor import (
 from agent import bill_render, billing, business, inventory_db
 from agent.inventory_db import inventory_overview
 from agent.logger import RunLogger
-from agent import admin_metrics, monitoring, sessions
-from agent.responder import Responder
+from agent import admin_metrics, monitoring, quantities, sessions, speech
+from agent.responder import Responder, _undo_entry
 from agent.sessions import BEARER_USER
 from agent.transcript_log import append_turn, read_all as read_transcript
 from agent import usage_tracker
@@ -581,6 +583,11 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/health":
             self._send_json({"status": "ok", "turns": len(histories.get(self.user, []))})
+        elif self.path == "/voice/config":
+            # Which speech-to-text the mic button uses: "wispr" (the page
+            # records and posts to /stt) or "browser" (its own recognition).
+            # Spoken replies are always the browser's voice.
+            self._send_json({"stt": speech.provider(), "tts": "browser"})
         elif self.path == "/inventory":
             # Dedicated structured view, bypassing the LLM entirely --
             # a real table + totals is more reliably "human readable"
@@ -1009,6 +1016,12 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_item_confirm_add()
         elif self.path == "/item/reject-add":
             self._handle_item_reject_add()
+        elif self.path == "/transactions/undo":
+            self._handle_transactions_undo()
+        elif self.path == "/action/confirm":
+            self._handle_action_confirm()
+        elif self.path == "/stt":
+            self._handle_stt()
         elif self.path == "/feedback":
             self._handle_feedback()
         else:
@@ -1052,6 +1065,9 @@ class Handler(BaseHTTPRequestHandler):
         items = None
         pending_new_item = None
         ui_action = None
+        undo = None
+        choices = None
+        confirm_action = None
 
         try:
             result = responder.respond(user_input, history=history)
@@ -1060,6 +1076,9 @@ class Handler(BaseHTTPRequestHandler):
             items = result.get("items")
             pending_new_item = result.get("pending_new_item")
             ui_action = result.get("ui_action")
+            undo = result.get("undo")
+            choices = result.get("choices")
+            confirm_action = result.get("confirm_action")
             status = "completed"
         except Exception as exc:
             reply = f"Something went wrong: {exc}"
@@ -1094,7 +1113,14 @@ class Handler(BaseHTTPRequestHandler):
             input_mode=input_mode,
         )
 
-        history.append({"user_input": user_input, "reply": reply})
+        turn = {"user_input": user_input, "reply": reply}
+
+        # Kept so a spoken "haan" next turn can only confirm exactly this
+        # item and quantity (see responder._matches_confirmation).
+        if confirm_action:
+            turn["confirm_action"] = confirm_action
+
+        history.append(turn)
         histories[self.user] = history
         histories[self.user] = compact_history(
             history,
@@ -1114,8 +1140,172 @@ class Handler(BaseHTTPRequestHandler):
                 "items": _serialize_item_list(items),
                 "pending_new_item": pending_new_item,
                 "ui_action": ui_action,
+                "undo": undo,
+                "choices": choices,
+                "confirm_action": confirm_action,
             }
         )
+
+    def _record_direct_action(self, label, endpoint, run, input_mode=None):
+        """
+        Runs `run(run_logger)` (an undo or a confirmed large sale, tapped as
+        a button -- no LLM involved) with the same logging every inventory
+        change gets, notes it in the caller's conversation so a follow-up
+        message knows it happened, and answers with its result.
+        """
+        run_logger = RunLogger(
+            label, user=self.user, session_id=self.session_id, business_id=self.business_id,
+            endpoint=endpoint,
+        )
+        responder.tool_manager.set_logger(run_logger)
+
+        try:
+            output, reply = run(run_logger)
+            status, error = "completed", None
+        except Exception as exc:
+            output, reply = None, None
+            status, error = "failed", str(exc)
+
+        run_logger.finalize(status)
+        monitoring.record_request_outcome(
+            endpoint, status,
+            user_email=self.user, session_id=self.session_id, business_id=self.business_id,
+            run_id=run_logger.run_id, duration_seconds=run_logger.trace["duration_seconds"],
+        )
+
+        if error:
+            self._send_json({"error": error}, status=400)
+            return
+
+        history = histories.get(self.user, [])
+        history.append({"user_input": label, "reply": reply})
+        histories[self.user] = history
+
+        self._send_json({"output": output, "reply": reply})
+
+    def _handle_transactions_undo(self):
+        """
+        The Undo button under a reply: cancels the sales/restocks/corrections
+        that turn recorded, by writing correction entries (nothing is deleted).
+        Only this business's own entries, from the last UNDO_WINDOW_SECONDS,
+        not from a bill, and each only once -- see inventory_db.undo_transactions.
+        """
+        try:
+            body = self._read_json_body()
+        except json.JSONDecodeError:
+            self._send_json({"error": "invalid JSON body"}, status=400)
+            return
+
+        ids = body.get("transaction_ids")
+
+        if not isinstance(ids, list) or not ids:
+            self._send_json({"error": "missing 'transaction_ids'"}, status=400)
+            return
+
+        def run(run_logger):
+            results = inventory_db.undo_transactions(ids, UNDO_WINDOW_SECONDS)
+            run_logger.log_tool_call("undo_transactions", {"transaction_ids": ids}, {"success": True, "output": results})
+
+            parts = [
+                f"{r['item']} stock ab {quantities.format_quantity(r['new_quantity'])}"
+                for r in results
+            ]
+            return results, "Undo ho gaya. " + ", ".join(parts) + "."
+
+        self._record_direct_action("[tapped Undo]", "transactions_undo", run)
+
+    def _handle_action_confirm(self):
+        """
+        The "Haan, record karo" button under "300 bolt? Sahi hai?": the owner
+        confirmed an unusually large sale or restock, so it is recorded with
+        the check switched off. Only those two tools can be confirmed here.
+        """
+        try:
+            body = self._read_json_body()
+        except json.JSONDecodeError:
+            self._send_json({"error": "invalid JSON body"}, status=400)
+            return
+
+        tool_name = body.get("tool")
+        arguments = body.get("arguments")
+
+        if tool_name not in ("record_sale", "record_restock") or not isinstance(arguments, dict):
+            self._send_json({"error": "only a sale or restock can be confirmed"}, status=400)
+            return
+
+        allowed = {"item", "quantity", "unit_price", "unit_cost", "note"}
+        arguments = {key: value for key, value in arguments.items() if key in allowed}
+
+        if tool_name == "record_sale":
+            arguments.pop("unit_cost", None)
+        else:
+            arguments.pop("unit_price", None)
+
+        if not isinstance(arguments.get("item"), str) or not arguments["item"].strip():
+            self._send_json({"error": "missing 'item'"}, status=400)
+            return
+
+        def run(_run_logger):
+            result = responder.tool_manager.execute(tool_name, {**arguments, "confirmed": True})
+
+            if not result.get("success"):
+                raise ValueError(result.get("error") or "failed")
+
+            output = result["output"]
+            entry = _undo_entry(tool_name, output)
+            amount = output.get("sold", output.get("restocked"))
+            kind = "sale" if tool_name == "record_sale" else "restock"
+            reply = (
+                f"Theek hai, {quantities.format_quantity(amount)} {output['item']} {kind} "
+                f"record ho gaya. Stock ab {quantities.format_quantity(output['new_quantity'])}."
+            )
+            return {**output, "undo": [entry] if entry else None}, reply
+
+        self._record_direct_action("[confirmed a large quantity]", "action_confirm", run)
+
+    def _handle_stt(self):
+        """
+        Speech-to-text through Wispr Flow (agent/speech.py): a 16 kHz mono
+        WAV recording in, the text out. The shop's product names go along as
+        Wispr's dictionary. 503 when Wispr isn't set up on this server, so
+        the page falls back to the browser's own recognition.
+        """
+        if not speech.enabled():
+            self._send_json({"error": "speech-to-text is not set up", "provider": "browser"}, status=503)
+            return
+
+        length = int(self.headers.get("Content-Length", 0))
+
+        # Base64 is 4/3 the size of the audio, plus a little JSON.
+        if length > speech.MAX_AUDIO_BYTES * 4 // 3 + 1024:
+            self._send_json({"error": "The recording is too long."}, status=413)
+            return
+
+        try:
+            body = self._read_json_body()
+            audio = base64.b64decode(body.get("audio_base64") or "", validate=True)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            self._send_json({"error": "invalid audio"}, status=400)
+            return
+
+        started = time.monotonic()
+
+        try:
+            result = speech.transcribe(audio, dictionary=inventory_db.vocabulary())
+            status, error = "completed", None
+        except speech.SpeechError as exc:
+            result, status, error = None, "failed", str(exc)
+
+        monitoring.record_request_outcome(
+            "stt", status,
+            user_email=self.user, session_id=self.session_id, business_id=self.business_id,
+            duration_seconds=time.monotonic() - started,
+        )
+
+        if error:
+            self._send_json({"error": error}, status=502)
+        else:
+            self._send_json(result)
 
     def _handle_admin_api(self, path, query):
         """

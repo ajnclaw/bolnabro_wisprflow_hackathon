@@ -167,3 +167,36 @@ LLM_API_KEY = _active_provider["api_key"]
 DEFAULT_MODEL = os.environ.get("LLM_MODEL", _active_provider["default_model"])
 
 DEFAULT_MAX_ITERATIONS = 10
+
+# ---------------------------------------------------------------------------
+# Voice safety nets
+# ---------------------------------------------------------------------------
+
+# "300 bolt? Sahi hai?": a spoken sale or restock is only recorded after the
+# owner confirms it when it is at least LARGE_QUANTITY_MIN AND at least
+# LARGE_QUANTITY_FACTOR times the item's usual size -- or, for an item with
+# no history yet, at least LARGE_QUANTITY_NO_HISTORY.
+LARGE_QUANTITY_FACTOR = float(os.environ.get("LARGE_QUANTITY_FACTOR", "10"))
+LARGE_QUANTITY_MIN = float(os.environ.get("LARGE_QUANTITY_MIN", "20"))
+LARGE_QUANTITY_NO_HISTORY = float(os.environ.get("LARGE_QUANTITY_NO_HISTORY", "100"))
+
+# How long after a sale/restock/correction the Undo button still works.
+UNDO_WINDOW_SECONDS = int(os.environ.get("UNDO_WINDOW_MINUTES", "15")) * 60
+
+# ---------------------------------------------------------------------------
+# Speech-to-text through the Wispr Flow API (see agent/speech.py). Off unless
+# WISPR_API_KEY is set; then the page records audio and the server sends it
+# to Wispr. Without it the page uses the browser's own speech recognition.
+# Spoken replies always use the browser's voice: Wispr has no text-to-speech.
+# ---------------------------------------------------------------------------
+
+WISPR_API_KEY = os.environ.get("WISPR_API_KEY", "").strip()
+WISPR_API_URL = os.environ.get(
+    "WISPR_API_URL", "https://platform-api.wisprflow.ai/api/v1/dash/api"
+).strip()
+# ISO 639-1 codes. Two or more lets Wispr pick per recording (Hinglish);
+# exactly one forces that language.
+WISPR_LANGUAGES = [
+    code.strip() for code in os.environ.get("WISPR_LANGUAGES", "hi,en").split(",") if code.strip()
+]
+WISPR_TIMEOUT_SECONDS = float(os.environ.get("WISPR_TIMEOUT_SECONDS", "20"))

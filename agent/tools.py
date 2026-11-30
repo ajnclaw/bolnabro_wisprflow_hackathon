@@ -5,9 +5,12 @@
 # (~/ai-agent), not this one. Keeping this list small and domain-only is
 # deliberate -- see the project README for why.
 
-from . import billing, inventory_db
+import math
+
+from . import billing, inventory_db, quantities
 from .approval import ApprovalPolicy
 from .approval_manager import ApprovalManager
+from .config import LARGE_QUANTITY_FACTOR, LARGE_QUANTITY_MIN, LARGE_QUANTITY_NO_HISTORY
 
 # Arguments that are personal data and must never reach the console, the
 # run trace (logs/<run_id>.json) or the monitoring database. The tool still
@@ -99,33 +102,139 @@ def finalize_sale_tool(lines, tax_rate=None, buyer=None, request_id=None):
     )
 
 
-def record_sale_tool(item, quantity, unit_price=None, note=None):
-    return _wrap(
-        inventory_db.record_sale,
-        item_name=item,
-        quantity=quantity,
-        unit_price=unit_price,
-        note=note,
+def resolve_quantity(quantity, quantity_spoken=None):
+    """
+    The number to record, and an error message if there isn't one. The
+    owner's own words ("do darjan") are converted here, deterministically,
+    and win over the number the model worked out -- the model is right most
+    of the time, the parser every time it answers at all. A plain number is
+    passed through untouched (the inventory functions validate it).
+    """
+    from_words = quantities.parse_quantity(quantity_spoken) if quantity_spoken else None
+
+    if from_words is not None:
+        return from_words, None
+
+    if isinstance(quantity, (int, float)) and not isinstance(quantity, bool):
+        return quantity, None
+
+    if isinstance(quantity, str):
+        try:
+            number = float(quantity.strip())
+        except ValueError:
+            number = quantities.parse_quantity(quantity)
+
+        if number is not None and math.isfinite(number):
+            return number, None
+
+    shown = quantity_spoken or quantity
+    return None, (
+        f"Couldn't understand the quantity {shown!r}. Ask the owner how many, as a number."
     )
 
 
-def record_restock_tool(item, quantity, unit_cost=None, note=None):
-    return _wrap(
-        inventory_db.record_restock,
-        item_name=item,
-        quantity=quantity,
-        unit_cost=unit_cost,
-        note=note,
+def _large_quantity(item, quantity, txn_type):
+    """
+    Details for the "300 bolt? Sahi hai?" question when this sale or restock
+    is far bigger than usual for the item, else None. A sale bigger than the
+    stock is left to record_sale, which refuses it with a clearer reason.
+    """
+    try:
+        context = inventory_db.quantity_context(item, txn_type)
+    except inventory_db.ItemNotFound:
+        return None
+
+    if txn_type == "sale" and quantity > context["current_quantity"]:
+        return None
+
+    if quantity < LARGE_QUANTITY_MIN:
+        return None
+
+    typical = context["typical"]
+
+    if typical is None:
+        unusual = quantity >= LARGE_QUANTITY_NO_HISTORY
+    else:
+        unusual = quantity >= LARGE_QUANTITY_FACTOR * typical
+
+    if not unusual:
+        return None
+
+    return {
+        "item": item,
+        "quantity": quantity,
+        "type": txn_type,
+        "typical": typical,
+        "unit": context["unit"],
+    }
+
+
+def _record_with_checks(fn, txn_type, item, quantity, quantity_spoken, confirmed, **kwargs):
+    amount, error = resolve_quantity(quantity, quantity_spoken)
+
+    if error:
+        return tool_result(success=False, error=error)
+
+    if confirmed is not True:
+        large = _large_quantity(item, amount, txn_type)
+
+        if large:
+            result = tool_result(
+                success=False,
+                output=large,
+                error=(
+                    f"Not recorded yet: {amount} is much more than a usual {txn_type} of "
+                    f"'{item}'. The owner must confirm it first."
+                ),
+            )
+            result["needs_confirmation"] = True
+            return result
+
+    result = _wrap(fn, item_name=item, quantity=amount, **kwargs)
+
+    if result["success"] and quantity_spoken and isinstance(result["output"], dict):
+        result["output"]["quantity_from_words"] = quantity_spoken
+
+    return result
+
+
+def record_sale_tool(item, quantity=None, unit_price=None, note=None, quantity_spoken=None, confirmed=False):
+    return _record_with_checks(
+        inventory_db.record_sale, "sale", item, quantity, quantity_spoken, confirmed,
+        unit_price=unit_price, note=note,
+    )
+
+
+def record_restock_tool(item, quantity=None, unit_cost=None, note=None, quantity_spoken=None, confirmed=False):
+    return _record_with_checks(
+        inventory_db.record_restock, "restock", item, quantity, quantity_spoken, confirmed,
+        unit_cost=unit_cost, note=note,
     )
 
 
 def adjust_stock_tool(item, new_quantity, reason):
+    if isinstance(new_quantity, str):
+        amount, error = resolve_quantity(new_quantity)
+
+        if error:
+            return tool_result(success=False, error=error)
+
+        new_quantity = amount
+
     return _wrap(
         inventory_db.adjust_stock,
         item_name=item,
         new_quantity=new_quantity,
         reason=reason,
     )
+
+
+def add_alias_tool(item, alias):
+    return _wrap(inventory_db.add_alias, item_name=item, alias=alias)
+
+
+def remove_alias_tool(alias):
+    return _wrap(inventory_db.remove_alias, alias=alias)
 
 
 def check_stock_tool(item):
@@ -163,6 +272,27 @@ TOOL_FUNCTIONS = {
     "list_inventory": list_inventory_tool,
     "list_low_stock": list_low_stock_tool,
     "sales_report": sales_report_tool,
+    "add_alias": add_alias_tool,
+    "remove_alias": remove_alias_tool,
+}
+
+# Shared by record_sale and record_restock.
+_QUANTITY_SPOKEN_SCHEMA = {
+    "type": "string",
+    "description": (
+        "The quantity exactly as the owner said it, when they said it in "
+        "words rather than digits, e.g. 'do darjan', 'dedh sau', 'aadha', "
+        "'teen sau pachaas'. Only the quantity words, not the product. The "
+        "app converts it to a number itself."
+    ),
+}
+_CONFIRMED_SCHEMA = {
+    "type": "boolean",
+    "description": (
+        "Leave this out. Set true ONLY when the app said a quantity was "
+        "unusually large and the owner has since clearly said yes to that "
+        "exact item and quantity."
+    ),
 }
 
 
@@ -338,8 +468,10 @@ TOOL_SCHEMAS = [
                     },
                     "quantity": {
                         "type": "number",
-                        "description": "How many units were sold.",
+                        "description": "How many units were sold, as a number.",
                     },
+                    "quantity_spoken": _QUANTITY_SPOKEN_SCHEMA,
+                    "confirmed": _CONFIRMED_SCHEMA,
                     "unit_price": {
                         "type": "number",
                         "description": "Price per unit for this sale, if known.",
@@ -394,8 +526,10 @@ TOOL_SCHEMAS = [
                     },
                     "quantity": {
                         "type": "number",
-                        "description": "How many units came in.",
+                        "description": "How many units came in, as a number.",
                     },
+                    "quantity_spoken": _QUANTITY_SPOKEN_SCHEMA,
+                    "confirmed": _CONFIRMED_SCHEMA,
                     "unit_cost": {
                         "type": "number",
                         "description": "Cost per unit for this restock, if known.",
@@ -494,6 +628,82 @@ TOOL_SCHEMAS = [
                     },
                 },
                 "required": ["since"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ask_which_item",
+            "description": (
+                "Ask the owner which product they mean, as tappable buttons. "
+                "Use it whenever their words could mean more than one product "
+                "(search_items found several plausible matches, e.g. 'bolt' "
+                "matching three sizes) before recording anything or answering "
+                "about one of them. Never pick one yourself and never list the "
+                "options in your reply text -- the app shows them as buttons, "
+                "and the owner's tap (or spoken answer) comes back as their "
+                "next message."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {
+                        "type": "string",
+                        "description": "A short question in the owner's language, e.g. 'Kaunsa bolt?'.",
+                    },
+                    "options": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "The exact stored names of the candidate products (2 to 8), from search_items.",
+                    },
+                },
+                "required": ["question", "options"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_alias",
+            "description": (
+                "Save another name the owner uses for an existing product, so "
+                "saying or typing that name finds it next time. Use it when "
+                "the owner says what they call a product, e.g. 'isko patta "
+                "bolte hain', 'we call the A-42 belt patta', 'jab main X "
+                "bolun to Y samajhna'. Resolve the product's exact stored "
+                "name with search_items first. Say back what was saved."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "item": {
+                        "type": "string",
+                        "description": "The product's exact stored name.",
+                    },
+                    "alias": {
+                        "type": "string",
+                        "description": "The other name, as the owner says it, e.g. 'patta'.",
+                    },
+                },
+                "required": ["item", "alias"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "remove_alias",
+            "description": "Forget another name that was saved for a product, when the owner says it was wrong.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "alias": {
+                        "type": "string",
+                        "description": "The other name to forget.",
+                    },
+                },
+                "required": ["alias"],
             },
         },
     },

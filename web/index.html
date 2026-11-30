@@ -80,6 +80,18 @@
     justify-content: center;
   }
 
+  #composer #mic-btn {
+    padding: 0;
+  }
+
+  #mic-btn .mic-logo {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+    pointer-events: none;
+  }
+
   #mic-btn.listening {
     background: var(--error);
     animation: pulse 1.2s infinite;
@@ -857,6 +869,62 @@
   .pending-item-status-success { color: #4caf50; }
   .pending-item-status-error { color: var(--error); }
 
+  /* "Kaunsa bolt?" -- one big tappable button per matching product. */
+  .choice-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .choice-buttons button {
+    padding: 10px 14px;
+    min-height: 44px;
+    border-radius: 10px;
+    border: 1px solid var(--accent);
+    background: #1f232b;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .choice-buttons button:disabled { opacity: 0.5; }
+  .choice-buttons button.chosen { background: var(--accent); color: white; }
+
+  /* Undo under a reply that recorded a sale/restock/correction. */
+  .undo-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+
+  .undo-row button {
+    padding: 8px 14px;
+    min-height: 40px;
+    border-radius: 8px;
+    border: 1px solid #3a3f4a;
+    background: #2a2e37;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+
+  .undo-row .undo-status-success { color: #4caf50; }
+  .undo-row .undo-status-error { color: var(--error); }
+
+  /* While a Wispr recording is being transcribed. */
+  #mic-btn.transcribing {
+    background: var(--accent);
+    opacity: 0.7;
+  }
+
   .msg-file-chip {
     display: flex;
     align-items: center;
@@ -1267,7 +1335,16 @@
     <div id="composer">
       <button id="attach-btn" title="Import from file/photo">📎</button>
       <input id="file-input" type="file" accept=".txt,.csv,.pdf,image/*" capture="environment" class="hidden">
-      <button id="mic-btn" title="Voice input">🎤</button>
+      <button id="mic-btn" title="Voice input" aria-label="Voice input">
+        <!-- Sound-bars mark from Wispr Flow's logo (web/wispr-flow-logo.svg). -->
+        <svg class="mic-logo" viewBox="0 0 126 125" aria-hidden="true" focusable="false">
+          <path d="M8.98429 0C4.02176 0 0 4.01378 0 8.96647V115.286C0 120.239 4.02176 124.252 8.98429 124.252C13.9468 124.252 17.9686 120.239 17.9686 115.286V8.96647C17.9686 4.01378 13.9468 0 8.98429 0Z"/>
+          <path d="M62.9645 20.3242C58.002 20.3242 53.9802 24.338 53.9802 29.2907V94.1185C53.9802 99.0712 58.002 103.085 62.9645 103.085C67.9271 103.085 71.9488 99.0712 71.9488 94.1185V29.2907C71.9488 24.338 67.9271 20.3242 62.9645 20.3242Z"/>
+          <path d="M35.976 56.9092C31.0135 56.9092 26.9917 60.923 26.9917 65.8756V102.832C26.9917 107.785 31.0135 111.799 35.976 111.799C40.9385 111.799 44.9603 107.785 44.9603 102.832V65.8756C44.9603 60.923 40.9385 56.9092 35.976 56.9092Z"/>
+          <path d="M116.943 0C111.981 0 107.959 4.01378 107.959 8.96647V115.286C107.959 120.239 111.981 124.252 116.943 124.252C121.906 124.252 125.928 120.239 125.928 115.286V8.96647C125.928 4.01378 121.906 0 116.943 0Z"/>
+          <path d="M89.9546 56.9092C84.9921 56.9092 80.9703 60.923 80.9703 65.8756V102.832C80.9703 107.785 84.9921 111.799 89.9546 111.799C94.9172 111.799 98.9389 107.785 98.9389 102.832V65.8756C98.9389 60.923 94.9172 56.9092 89.9546 56.9092Z"/>
+        </svg>
+      </button>
       <input id="text-input" type="text" placeholder="Type a message..." autocomplete="off">
       <button id="send-btn">Send</button>
     </div>
@@ -1474,6 +1551,7 @@
     signoutBtn.classList.remove("hidden");
     textInput.focus();
     showAdminLinkIfAdmin();
+    loadVoiceConfig();
   }
 
   // The server only says "admin": true to a signed-in admin, so the
@@ -1941,6 +2019,142 @@
     body.appendChild(card);
   }
 
+  // "Kaunsa bolt?" -- one button per product the reply could mean. A tap
+  // sends that exact product name as the owner's next message, the same
+  // as saying it, and the assistant finishes the original request.
+  function renderChoiceButtons(el, choices) {
+    const body = el.querySelector(".msg-body");
+    if (!body || !choices || !choices.length) return;
+
+    const row = document.createElement("div");
+    row.className = "choice-buttons";
+
+    choices.forEach(function (choice) {
+      const button = document.createElement("button");
+      button.textContent = choice.label;
+      button.addEventListener("click", function () {
+        row.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+        button.classList.add("chosen");
+        textInput.value = choice.message || choice.label;
+        sendMessage();
+      });
+      row.appendChild(button);
+    });
+
+    body.appendChild(row);
+  }
+
+  // Undo under a reply that recorded sales/restocks/corrections. One tap
+  // cancels all of them with correction entries (nothing is deleted); the
+  // server refuses once the undo window has passed or stock has moved on.
+  function renderUndoRow(el, entries) {
+    if (!entries || !entries.length) return;
+
+    const row = document.createElement("div");
+    row.className = "undo-row";
+
+    const button = document.createElement("button");
+    button.textContent = "↩ Undo";
+    button.title = entries.map(function (e) { return e.label; }).join("\n");
+
+    const status = document.createElement("span");
+    status.textContent = entries.length === 1 ? entries[0].label : entries.length + " entries";
+
+    button.addEventListener("click", async function () {
+      button.disabled = true;
+
+      try {
+        const response = await fetch("/transactions/undo", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            transaction_ids: entries.map(function (e) { return e.transaction_id; }),
+          }),
+        });
+        const data = await response.json().catch(function () { return {}; });
+
+        if (!response.ok) throw new Error(data.error || "Request failed: " + response.status);
+
+        button.remove();
+        status.textContent = "✓ " + data.reply;
+        status.className = "undo-status-success";
+        speak(data.reply);
+      } catch (err) {
+        status.textContent = "Undo nahi hua: " + err.message;
+        status.className = "undo-status-error";
+        button.disabled = false;
+      }
+    });
+
+    row.appendChild(button);
+    row.appendChild(status);
+    el.appendChild(row);
+  }
+
+  // "300 bolt? Sahi hai?" -- nothing has been recorded yet. Haan records
+  // it (POST /action/confirm); Nahi just drops it. The owner can also say
+  // "haan" instead of tapping.
+  function renderConfirmCard(el, confirmAction) {
+    const body = el.querySelector(".msg-body");
+    if (!body || !confirmAction) return;
+
+    const card = document.createElement("div");
+    card.className = "pending-item-card";
+
+    const actions = document.createElement("div");
+    actions.className = "pending-item-actions";
+
+    const statusEl = document.createElement("div");
+    statusEl.className = "pending-item-status";
+
+    const yesBtn = document.createElement("button");
+    yesBtn.className = "pending-item-accept-btn";
+    yesBtn.textContent = "Haan, record karo";
+
+    const noBtn = document.createElement("button");
+    noBtn.className = "pending-item-reject-btn";
+    noBtn.textContent = "Nahi";
+
+    yesBtn.addEventListener("click", async function () {
+      yesBtn.disabled = true;
+      noBtn.disabled = true;
+
+      try {
+        const response = await fetch("/action/confirm", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ tool: confirmAction.tool, arguments: confirmAction.arguments }),
+        });
+        const data = await response.json().catch(function () { return {}; });
+
+        if (!response.ok) throw new Error(data.error || "Request failed: " + response.status);
+
+        actions.classList.add("hidden");
+        statusEl.textContent = "✓ " + data.reply;
+        statusEl.classList.add("pending-item-status-success");
+        speak(data.reply);
+
+        if (data.output && data.output.undo) renderUndoRow(card, data.output.undo);
+      } catch (err) {
+        statusEl.textContent = "Record nahi hua: " + err.message;
+        statusEl.classList.add("pending-item-status-error");
+        yesBtn.disabled = false;
+        noBtn.disabled = false;
+      }
+    });
+
+    noBtn.addEventListener("click", function () {
+      actions.classList.add("hidden");
+      statusEl.textContent = "Theek hai, record nahi kiya.";
+    });
+
+    actions.appendChild(yesBtn);
+    actions.appendChild(noBtn);
+    card.appendChild(actions);
+    card.appendChild(statusEl);
+    body.appendChild(card);
+  }
+
   // ---- Text-to-speech: reads assistant replies aloud automatically.
   // Fully client-side (window.speechSynthesis), no server round-trip.
   // Muted state persists per-device via localStorage.
@@ -1978,18 +2192,256 @@
   setMuted(isMuted());
 
   // ---- Speech-to-text: tap the mic, speak, it fills the input and
-  // sends automatically once recognition finishes. Chrome on Android
-  // (the default browser) supports this via webkitSpeechRecognition;
-  // other browsers may not -- the mic button just hides itself if the
-  // API isn't available, same page works fine with typing either way.
+  // sends automatically once the owner stops talking.
+  //
+  // Two engines. When the server has Wispr Flow set up (GET /voice/config
+  // says "wispr"), the page records the owner itself, stops after a short
+  // silence, converts the recording to 16 kHz mono WAV and posts it to
+  // /stt, which sends it to Wispr along with the shop's product names.
+  // Otherwise -- or if Wispr isn't reachable -- it uses the browser's own
+  // speech recognition (Chrome on Android has it). With neither, the mic
+  // button hides and typing works as before.
 
   const SpeechRecognitionApi = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  let sttProvider = SpeechRecognitionApi ? "browser" : null;
   let recognizer = null;
   let listening = false;
 
-  if (!SpeechRecognitionApi) {
-    micBtn.style.display = "none";
-  } else {
+  // Recording tuning. Shops are noisy: a recording only counts as speech
+  // above SPEECH_LEVEL, it ends after SILENCE_MS of quiet once speech was
+  // heard, and gives up if nothing was said within NO_SPEECH_MS.
+  const SPEECH_LEVEL = 0.025;
+  const SILENCE_MS = 1500;
+  const NO_SPEECH_MS = 6000;
+  const MAX_RECORDING_MS = 20000;
+  const MIN_SPEECH_MS = 300;
+  let recording = null;
+
+  function updateMicVisibility() {
+    micBtn.style.display = sttProvider ? "" : "none";
+  }
+
+  async function loadVoiceConfig() {
+    try {
+      const config = await callApi("/voice/config", { method: "GET" });
+
+      if (config.stt === "wispr" && canRecord) {
+        sttProvider = "wispr";
+        micBtn.title = "Voice input (Wispr Flow)";
+      }
+    } catch (err) {
+      // Keep the browser's recognition.
+    }
+
+    updateMicVisibility();
+  }
+
+  function setMicState(state) {
+    micBtn.classList.toggle("listening", state === "listening");
+    micBtn.classList.toggle("transcribing", state === "transcribing");
+    micBtn.disabled = state === "transcribing";
+  }
+
+  function sayCouldNotHear(text) {
+    addMessage("assistant", text);
+    speak(text);
+  }
+
+  async function startWisprRecording() {
+    let stream;
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (err) {
+      addMessage("error", "Microphone permission nahi mili: " + err.message);
+      return;
+    }
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const meterContext = new AudioCtx();
+    const analyser = meterContext.createAnalyser();
+    analyser.fftSize = 2048;
+    meterContext.createMediaStreamSource(stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+
+    const recorder = new MediaRecorder(stream);
+    const chunks = [];
+    const startedAt = Date.now();
+    let lastSpeechAt = 0;
+    let speechMs = 0;
+    let lastTick = startedAt;
+
+    recorder.ondataavailable = function (event) {
+      if (event.data && event.data.size) chunks.push(event.data);
+    };
+
+    const timer = setInterval(function () {
+      const now = Date.now();
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+      const level = Math.sqrt(sum / samples.length);
+
+      if (level > SPEECH_LEVEL) {
+        lastSpeechAt = now;
+        speechMs += now - lastTick;
+      }
+
+      lastTick = now;
+
+      const heard = speechMs >= MIN_SPEECH_MS;
+
+      if (
+        (heard && now - lastSpeechAt > SILENCE_MS) ||
+        (!heard && now - startedAt > NO_SPEECH_MS) ||
+        now - startedAt > MAX_RECORDING_MS
+      ) {
+        stopWisprRecording();
+      }
+    }, 100);
+
+    recorder.onstop = async function () {
+      clearInterval(timer);
+      stream.getTracks().forEach(function (track) { track.stop(); });
+      meterContext.close().catch(function () {});
+      const heard = speechMs >= MIN_SPEECH_MS;
+      recording = null;
+
+      if (!heard) {
+        setMicState("idle");
+        sayCouldNotHear("Kuch sunai nahi diya. Phir se boliye?");
+        return;
+      }
+
+      setMicState("transcribing");
+
+      try {
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        const wav = await blobToWav16k(blob);
+        await transcribeWithWispr(wav);
+      } catch (err) {
+        addMessage("error", "Voice input error: " + err.message);
+      } finally {
+        setMicState("idle");
+      }
+    };
+
+    recording = { recorder: recorder };
+    recorder.start();
+    setMicState("listening");
+  }
+
+  function stopWisprRecording() {
+    if (recording && recording.recorder.state !== "inactive") {
+      recording.recorder.stop();
+    }
+  }
+
+  // Wispr wants 16 kHz, mono, 16-bit PCM WAV. The browser records in its
+  // own format (webm/opus, mp4), so decode it, resample, and write a WAV.
+  async function blobToWav16k(blob) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const decodeContext = new AudioCtx();
+    let decoded;
+
+    try {
+      decoded = await decodeContext.decodeAudioData(await blob.arrayBuffer());
+    } finally {
+      decodeContext.close().catch(function () {});
+    }
+
+    const rate = 16000;
+    const offline = new OfflineAudioContext(1, Math.max(1, Math.ceil(decoded.duration * rate)), rate);
+    const source = offline.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offline.destination);
+    source.start();
+    const rendered = await offline.startRendering();
+    const pcm = rendered.getChannelData(0);
+
+    const buffer = new ArrayBuffer(44 + pcm.length * 2);
+    const view = new DataView(buffer);
+
+    function writeText(offset, text) {
+      for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+    }
+
+    writeText(0, "RIFF");
+    view.setUint32(4, 36 + pcm.length * 2, true);
+    writeText(8, "WAVE");
+    writeText(12, "fmt ");
+    view.setUint32(16, 16, true);       // fmt chunk size
+    view.setUint16(20, 1, true);        // PCM
+    view.setUint16(22, 1, true);        // mono
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true); // bytes per second
+    view.setUint16(32, 2, true);        // bytes per frame
+    view.setUint16(34, 16, true);       // bits per sample
+    writeText(36, "data");
+    view.setUint32(40, pcm.length * 2, true);
+
+    for (let i = 0; i < pcm.length; i++) {
+      const s = Math.max(-1, Math.min(1, pcm[i]));
+      view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+
+    return new Uint8Array(buffer);
+  }
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    const step = 0x8000;
+
+    for (let i = 0; i < bytes.length; i += step) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    }
+
+    return btoa(binary);
+  }
+
+  async function transcribeWithWispr(wavBytes) {
+    const response = await fetch("/stt", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ audio_base64: bytesToBase64(wavBytes) }),
+    });
+
+    if (response.status === 401) {
+      clearToken();
+      showSetup("Please sign in again.");
+      return;
+    }
+
+    const data = await response.json().catch(function () { return {}; });
+
+    if (response.status === 503 && SpeechRecognitionApi) {
+      // Wispr was switched off on the server: use the browser from now on.
+      sttProvider = "browser";
+      micBtn.title = "Voice input";
+      addMessage("error", "Wispr abhi available nahi hai, browser ki voice input use kar rahe hain. Mic phir se dabaiye.");
+      return;
+    }
+
+    if (!response.ok) {
+      throw new Error(data.error || "Request failed: " + response.status);
+    }
+
+    const text = (data.text || "").trim();
+
+    if (!text) {
+      sayCouldNotHear("Samajh nahi aaya. Phir se boliye?");
+      return;
+    }
+
+    textInput.value = text;
+    nextMessageIsVoice = true;
+    sendMessage();
+  }
+
+  if (SpeechRecognitionApi) {
     recognizer = new SpeechRecognitionApi();
     recognizer.lang = "en-IN";
     recognizer.interimResults = false;
@@ -2003,25 +2455,42 @@
     };
 
     recognizer.onerror = function (event) {
-      addMessage("error", "Voice input error: " + event.error);
+      if (event.error === "no-speech") {
+        sayCouldNotHear("Kuch sunai nahi diya. Phir se boliye?");
+      } else {
+        addMessage("error", "Voice input error: " + event.error);
+      }
     };
 
     recognizer.onend = function () {
       listening = false;
-      micBtn.classList.remove("listening");
+      setMicState("idle");
     };
-
-    micBtn.addEventListener("click", function () {
-      if (listening) {
-        recognizer.stop();
-        return;
-      }
-
-      listening = true;
-      micBtn.classList.add("listening");
-      recognizer.start();
-    });
   }
+
+  micBtn.addEventListener("click", function () {
+    if (sttProvider === "wispr") {
+      if (recording) {
+        stopWisprRecording();
+      } else {
+        startWisprRecording();
+      }
+      return;
+    }
+
+    if (!recognizer) return;
+
+    if (listening) {
+      recognizer.stop();
+      return;
+    }
+
+    listening = true;
+    setMicState("listening");
+    recognizer.start();
+  });
+
+  updateMicVisibility();
 
   async function callApi(path, options) {
     const response = await fetch(path, {
@@ -2109,6 +2578,10 @@
       if (data.pending_new_item) {
         renderPendingNewItemCard(pending, data.pending_new_item);
       }
+
+      if (data.choices) renderChoiceButtons(pending, data.choices);
+      if (data.confirm_action) renderConfirmCard(pending, data.confirm_action);
+      if (data.undo) renderUndoRow(pending, data.undo);
 
       if (data.ui_action && data.ui_action.type === "open_sale") {
         openSale(data.ui_action.query || "");
