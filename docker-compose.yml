@@ -1,0 +1,30 @@
+# One command:  docker compose up --build
+# Then open:    http://localhost:8000
+#
+# No keys needed: without any, the app opens a sample shop (demo mode) and
+# the chat understands everyday shop sentences on its own. Every variable
+# below is optional; put values in a .env file next to this one (see
+# .env.example) and Docker Compose passes them in.
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Full AI chat. A free Gemini key is enough.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENROUTER_API: ${OPENROUTER_API:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      # Wispr Flow speech-to-text (else the browser's own speech recognition).
+      WISPR_API_KEY: ${WISPR_API_KEY:-}
+      WISPR_LANGUAGES: ${WISPR_LANGUAGES:-hi,en}
+      # Leave empty for the demo. A real shop sets a token or Google sign-in
+      # and DEMO_MODE=0.
+      DEMO_MODE: ${DEMO_MODE:-}
+      AGENT_API_TOKEN: ${AGENT_API_TOKEN:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      ALLOWED_GOOGLE_EMAILS: ${ALLOWED_GOOGLE_EMAILS:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      SHOP_BUSINESS_NAME: ${SHOP_BUSINESS_NAME:-}
+    restart: unless-stopped

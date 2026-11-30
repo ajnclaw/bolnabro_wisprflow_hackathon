@@ -1,0 +1,13 @@
+# Never baked into the image: secrets, local data, caches.
+.env
+.git/
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.db-*
+*.bak
+logs/
+transcripts.jsonl
+product_images/
+artifacts/

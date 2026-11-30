@@ -60,6 +60,21 @@ GOOGLE_AUTH_ENABLED = bool(
 )
 
 
+def _flag(raw):
+    return (raw or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# Demo mode: no sign-in, one shared sample shop with made-up stock, so anyone
+# can open the app and try it. On by default when no way to sign in is
+# configured (no AGENT_API_TOKEN and no Google sign-in) -- that is how the app
+# starts from a fresh clone or `docker compose up` with no .env. Set
+# DEMO_MODE=0 to refuse to start instead, as a real deployment should.
+# Never put real shop data on a demo-mode server: everyone who opens it can
+# read and change it.
+_demo_raw = os.environ.get("DEMO_MODE", "").strip()
+DEMO_MODE = _flag(_demo_raw) if _demo_raw else not (AGENT_API_TOKEN or GOOGLE_AUTH_ENABLED)
+
+
 def parse_email_set(raw):
     return {email.strip().lower() for email in (raw or "").split(",") if email.strip()}
 
@@ -89,7 +104,9 @@ ADMIN_ENABLED = GOOGLE_AUTH_ENABLED and bool(ADMIN_GOOGLE_EMAILS)
 LEGACY_BUSINESS_ID = 1
 
 # Name shown on bills until the shop's admin fills in the business details.
-SHOP_BUSINESS_NAME = os.environ.get("SHOP_BUSINESS_NAME", "").strip() or "My Shop"
+SHOP_BUSINESS_NAME = os.environ.get("SHOP_BUSINESS_NAME", "").strip() or (
+    "Demo Auto Spares" if DEMO_MODE else "My Shop"
+)
 
 # Registration of NEW businesses. Off by default (fails closed: only the
 # server's allowlist and operators a business admin has added can sign in).
@@ -151,7 +168,22 @@ LLM_PROVIDERS = {
     },
 }
 
-LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "openrouter")
+def _pick_provider():
+    """LLM_PROVIDER if set; otherwise the first provider that has a key, so
+    setting just GEMINI_API_KEY (free tier) is enough."""
+    chosen = os.environ.get("LLM_PROVIDER", "").strip()
+
+    if chosen:
+        return chosen
+
+    for name in ("gemini", "openrouter", "deepseek", "agentrouter"):
+        if LLM_PROVIDERS[name]["api_key"]:
+            return name
+
+    return "gemini"
+
+
+LLM_PROVIDER = _pick_provider()
 
 if LLM_PROVIDER not in LLM_PROVIDERS:
     raise ValueError(
@@ -163,6 +195,15 @@ _active_provider = LLM_PROVIDERS[LLM_PROVIDER]
 
 LLM_BASE_URL = _active_provider["base_url"]
 LLM_API_KEY = _active_provider["api_key"]
+
+# .env.example's placeholder copied as-is is the same as no key.
+if LLM_API_KEY.startswith("your-"):
+    LLM_API_KEY = ""
+
+# Without a key the chat still works for everyday sentences ("2 bolt bik
+# gaye", "do darjan oil filter aaye", "BOLT 12MM kitna hai"): see
+# agent/offline.py. The AI handles everything else once a key is set.
+LLM_ENABLED = bool(LLM_API_KEY)
 
 DEFAULT_MODEL = os.environ.get("LLM_MODEL", _active_provider["default_model"])
 

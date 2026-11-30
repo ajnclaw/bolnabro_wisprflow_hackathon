@@ -1,5 +1,5 @@
 from .config import DEFAULT_MODEL
-from .llm_client import chat
+from .llm_client import LLMUnavailable, chat
 
 
 SYSTEM_PROMPT = """
@@ -72,6 +72,11 @@ def compact_history(history, keep_recent=5, trigger_at=10, model=DEFAULT_MODEL, 
     transcript_parts += [build_transcript([turn]) for turn in to_compact]
 
     transcript = "\n".join(transcript_parts)
-    summary = summarize_transcript(transcript, model=model, logger=logger)
+    try:
+        summary = summarize_transcript(transcript, model=model, logger=logger)
+    except LLMUnavailable:
+        # No AI to summarize with (no key, or the provider is down): keep
+        # any earlier summary and the recent turns, drop the rest.
+        return summary_entries + recent
 
     return [{"summary": summary}] + recent

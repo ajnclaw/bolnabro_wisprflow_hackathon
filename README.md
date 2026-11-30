@@ -1,18 +1,82 @@
 # Voice Inventory Manager
 
-A chat/voice inventory assistant for a small farm-equipment spare-parts
-shop. The owner asks in plain language ("how many oil filters do I
-have?", "sold 3 of the 12mm bolts", "what's running low?") instead of
-maintaining a spreadsheet, and bulk-loads stock by uploading a supplier
-PDF, a CSV, or a photo of a handwritten list.
+**Speak your stock.** A voice-first stock and sales assistant for small Indian
+shops. The owner says, in Hindi, English or Hinglish, what just happened at the
+counter ("do darjan oil filter aaye", "2 bolt bik gaye", "kya khatam ho raha
+hai?") and the app keeps the stock book. No forms, no typing, no staff to run
+software.
 
-Built for a real shop and running in production, so the design leans
-toward **exact answers, an auditable ledger, and a human in the loop for
-anything that changes the catalog**.
+Built for the *India Runs on Voice* hackathon (Scaler × Wispr Flow) on top of
+an inventory app already running for a real spare-parts shop.
 
-<!-- TODO: demo GIF / screenshots go here -->
+## Run it (one command, no keys)
 
-## What it does
+```bash
+docker compose up --build
+```
+
+Open **http://localhost:8000**. It opens a sample shop ("Demo Auto Spares")
+with 16 products and two weeks of sales history. No sign-in, no `.env`, no API
+key needed.
+
+Without Docker: `pip install -r requirements.txt && python3 agent_server.py`
+(tested with Python 3.13), then open http://localhost:8766.
+
+## Try saying (or tap them in the app)
+
+| Say | What happens |
+|---|---|
+| `2 bolt bik gaye` | Three kinds of bolt match: **tap-to-choose** buttons. Tap one and the sale is recorded. |
+| `do darjan oil filter aaye` | Hindi quantity read by the app itself: **24** added. |
+| `100 BOLT 16MM bik gaye` | Far above the usual sale of ~3: **"Sahi hai?"** with Haan / Nahi. Nothing is recorded until Haan. |
+| `V-BELT A-42 ko hum patta bolte hain` | Teaches the shop's own word. Then `5 patta aaye` restocks the V-belt. |
+| `kya khatam ho raha hai` | Items at or below their reorder level. |
+| `aaj ki sale` | Today's sales and total. |
+| *(any change)* | **Undo** button under the reply for 15 minutes. It writes a correction, never deletes. |
+
+The mic button (Wispr Flow logo) records speech. Replies are read aloud in a
+Hindi voice (mute with 🔊). Speech needs `localhost` or HTTPS, which is a browser rule.
+
+## Keys are optional
+
+| Without keys | With keys |
+|---|---|
+| Chat understands the everyday shop sentences above with a built-in command reader (`agent/offline.py`): sales, restocks, stock checks, low stock, today's sales, other names, Haan/Nahi. | `GEMINI_API_KEY` (free tier is enough): an AI understands anything ("pichle hafte kitne filter bike?", corrections, prices, bulk import from a supplier PDF or a photo of a handwritten list). |
+| Mic uses the browser's own speech recognition. | `WISPR_API_KEY`: speech goes to **Wispr Flow** with Hindi + English and the shop's product names as its dictionary, so part names are spelled right. |
+
+Put keys in a `.env` next to `docker-compose.yml` (see `.env.example`) and run
+`docker compose up --build` again. If the AI provider fails or hits its rate
+limit, chat falls back to the built-in command reader instead of erroring.
+
+## How the voice part stays safe
+
+Speech in a noisy shop gets things wrong, so nothing important is left to the
+model alone:
+
+- **Quantities are parsed in code** (`agent/quantities.py`): "do darjan" = 24,
+  "dedh sau" = 150, "saadhe teen" = 3.5, Devanagari digits and words too.
+- **Unusual quantities need a yes** (`tools._large_quantity`): at least 10×
+  the item's usual sale or restock. Only a yes to that exact item and number
+  counts.
+- **Ambiguous names become buttons**: only real product names, so a tap
+  can't invent one.
+- **Every change is undoable** from an append-only ledger.
+- **New products need the owner's Accept**: the AI can never add one on its own.
+
+## What was built during the hackathon
+
+See the git history: the first commit is the app as it was before the
+hackathon; everything after is hackathon work (about 3,000 lines):
+Hindi quantity parser, large-quantity check, tap-to-choose, one-tap Undo,
+product aliases, Wispr Flow speech-to-text, the keyless command reader, demo
+mode with sample data, Docker setup, and 69 new tests (314 in total).
+
+```bash
+python3 -m unittest discover -s tests     # run from a scratch folder; see tests/
+```
+
+## Full feature list
+
 
 - **Chat with your stock.** Search, check quantity, record sales and
   restocks, correct mistakes, list low-stock items, get a sales report.
@@ -112,11 +176,16 @@ Design decisions and trade-offs:
   are all set. A bearer token remains for scripts (it acts for business 1).
   Whether someone may sign in at all, and for which business, is decided
   from the server's own records on every request; see "Businesses and billing".
+  The one exception is **demo mode**, which is on only when no sign-in is
+  configured at all: one shared sample shop that anyone can use. Never
+  put real data on a demo-mode server.
 
-## Running it
+## Running it for a real shop
+
+For real use, turn demo mode off and set up sign-in (see `.env.example`):
 
 ```bash
-cp .env.example .env     # fill in an LLM key, auth settings
+cp .env.example .env     # DEMO_MODE=0, an LLM key, AGENT_API_TOKEN and/or Google sign-in
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python3 agent_server.py     # 0.0.0.0:8766 by default; set AGENT_HOST=127.0.0.1 behind a proxy
@@ -323,7 +392,6 @@ restarts the service after repeated failures.
 
 ## What's next
 
-- Seeded demo mode with fake inventory, so the app can be shown without real data
 - Evaluation set (labelled queries, sample PDFs) with accuracy and cost numbers
 - More tests (ledger, add-item interception, import grouping) and CI
 - Nightly off-box backups of `inventory.db` and `product_images/`

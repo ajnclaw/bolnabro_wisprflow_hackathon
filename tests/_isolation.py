@@ -25,7 +25,7 @@ def use_business(testcase, business_id=1, actor="test@example.com"):
 
 
 def data_patches(tmp):
-    from agent import inventory_db, logger, monitoring, transcript_log, usage_tracker
+    from agent import config, inventory_db, logger, monitoring, transcript_log, usage_tracker
 
     tmp = Path(tmp)
     project = Path(__file__).resolve().parent.parent
@@ -36,6 +36,9 @@ def data_patches(tmp):
     (tmp / "logs").mkdir(parents=True, exist_ok=True)
 
     return [
+        # Sign-in is what most tests check, so demo mode (no sign-in) is
+        # off unless a test turns it on.
+        mock.patch.object(config, "DEMO_MODE", False),
         mock.patch.object(inventory_db, "INVENTORY_DB", tmp / "inventory.db"),
         mock.patch.object(usage_tracker, "USAGE_DB", tmp / "usage.db"),
         mock.patch.object(monitoring, "MONITORING_DB", tmp / "monitoring.db"),

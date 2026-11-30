@@ -1,9 +1,9 @@
 import re
 from datetime import datetime
 
-from . import inventory_db, quantities
-from .config import DEFAULT_MAX_ITERATIONS, DEFAULT_MODEL
-from .llm_client import chat
+from . import inventory_db, offline, quantities
+from .config import DEFAULT_MAX_ITERATIONS, DEFAULT_MODEL, LLM_ENABLED
+from .llm_client import LLMUnavailable, chat
 from .tools import TOOL_SCHEMAS, ToolManager, resolve_quantity, tool_result
 
 # Writes the owner can take back with the Undo button under the reply.
@@ -343,6 +343,17 @@ class Responder:
         self.logger = logger
         self.tool_manager.set_logger(logger)
 
+    def _respond_offline(self, user_input, history):
+        result = offline.respond(user_input, history, self.tool_manager)
+
+        if not result.pop("understood", True):
+            if LLM_ENABLED:
+                result["reply"] = "AI abhi jawab nahi de raha, thodi der mein phir try kijiye. " + result["reply"]
+            else:
+                result["reply"] = "(AI key set nahi hai, isliye sirf seedhe commands.) " + result["reply"]
+
+        return result
+
     def respond(
         self,
         user_input,
@@ -418,13 +429,22 @@ class Responder:
             return result
 
         for iteration in range(max_iterations):
-            response = chat(
-                "responder",
-                self.model,
-                messages,
-                tools=TOOL_SCHEMAS,
-                logger=self.logger,
-            )
+            try:
+                response = chat(
+                    "responder",
+                    self.model,
+                    messages,
+                    tools=TOOL_SCHEMAS,
+                    logger=self.logger,
+                )
+            except LLMUnavailable:
+                # No AI key, or the provider failed (rate limit, outage)
+                # before anything was done this turn: the everyday sentences
+                # still work through the offline command reader.
+                if iteration > 0:
+                    raise
+
+                return self._respond_offline(user_input, history)
 
             messages.append(response.message)
 

@@ -57,6 +57,7 @@ from agent.config import (
     DEFAULT_MODEL,
     GOOGLE_AUTH_ENABLED,
     GOOGLE_CLIENT_ID,
+    LLM_ENABLED,
     LLM_PROVIDER,
     PROJECT_ROOT,
     SESSION_SECRET,
@@ -78,6 +79,7 @@ from agent.import_extractor import (
     extract_from_text,
 )
 from agent import bill_render, billing, business, inventory_db
+from agent import config as app_config, demo_data
 from agent.inventory_db import inventory_overview
 from agent.logger import RunLogger
 from agent import admin_metrics, monitoring, quantities, sessions, speech
@@ -127,6 +129,11 @@ ADMIN_REFUSAL_PAGE = """<!DOCTYPE html>
 RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}$")
 
 IMAGE_DIR = PROJECT_ROOT / "product_images"
+
+# Demo mode (config.DEMO_MODE): everyone works in the one sample shop, but
+# each browser keeps its own conversation, told apart by this random id.
+DEMO_VISITOR_COOKIE = "demo_visitor"
+DEMO_VISITOR_PATTERN = re.compile(r"^[0-9a-f]{16}$")
 
 IMAGE_CONTENT_TYPES = {
     ".jpg": "image/jpeg",
@@ -237,6 +244,11 @@ class Handler(BaseHTTPRequestHandler):
         avoids leaking the token one byte at a time via a timing side
         channel.
         """
+        # Demo mode: no sign-in at all; every caller works in the sample
+        # shop exactly as the bearer token would (business 1).
+        if app_config.DEMO_MODE:
+            return True
+
         header = self.headers.get("Authorization", "")
         prefix = "Bearer "
 
@@ -371,7 +383,15 @@ class Handler(BaseHTTPRequestHandler):
         if email is not None:
             return email
 
+        if app_config.DEMO_MODE:
+            visitor = self._demo_visitor()
+            return f"demo-{visitor}" if visitor else BEARER_USER
+
         return BEARER_USER if self._bearer_ok() else None
+
+    def _demo_visitor(self):
+        value = cookie_value(self.headers.get("Cookie", ""), DEMO_VISITOR_COOKIE)
+        return value if value and DEMO_VISITOR_PATTERN.match(value) else None
 
     def _is_admin(self):
         """
@@ -513,7 +533,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path in ("/", "/index.html"):
-            self._send_html(WEB_INDEX)
+            headers = []
+
+            if app_config.DEMO_MODE and not self._demo_visitor():
+                visitor = uuid.uuid4().hex[:16]
+                headers.append((
+                    "Set-Cookie",
+                    f"{DEMO_VISITOR_COOKIE}={visitor}; Path=/; Max-Age={30 * 24 * 3600}; "
+                    "HttpOnly; SameSite=Lax",
+                ))
+
+            self._send_html(WEB_INDEX, extra_headers=headers)
             return
 
         url = urlparse(self.path)
@@ -535,7 +565,11 @@ class Handler(BaseHTTPRequestHandler):
         # anything beyond "is Google sign-in on, and am I signed in".
         if self.path == "/auth/config":
             self._send_json(
-                {"google_client_id": GOOGLE_CLIENT_ID if GOOGLE_AUTH_ENABLED else None}
+                {
+                    "google_client_id": GOOGLE_CLIENT_ID if GOOGLE_AUTH_ENABLED else None,
+                    "demo": app_config.DEMO_MODE,
+                    "ai": LLM_ENABLED,
+                }
             )
             return
 
@@ -576,7 +610,7 @@ class Handler(BaseHTTPRequestHandler):
         # spend), so a signed-in non-admin must not read them. The bearer
         # token keeps access: it is how scripts/curl already use them.
         if self.path in ("/usage", "/transcript", "/stats") and not (
-            self._bearer_ok() or self._is_admin()
+            (self._bearer_ok() and not app_config.DEMO_MODE) or self._is_admin()
         ):
             self._send_json({"error": "forbidden"}, status=403)
             return
@@ -1822,7 +1856,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    if not AGENT_API_TOKEN:
+    if app_config.DEMO_MODE:
+        added = demo_data.seed_demo_shop()
+        print("DEMO MODE: no sign-in, one shared sample shop"
+              + (f" ({added} sample products added)" if added else "")
+              + ". Never put real shop data on this server.")
+        print("AI: " + ("ON" if LLM_ENABLED else
+                       "OFF -- no API key set; chat understands everyday shop sentences only"))
+    elif not AGENT_API_TOKEN:
         raise SystemExit(
             "Refusing to start: AGENT_API_TOKEN is not set.\n"
             "This server is meant to sit behind a public EC2/ECS endpoint "

@@ -1293,6 +1293,12 @@
   #gate p { color: var(--text-dim); font-size: 14px; line-height: 1.5; }
   #gate .field { margin-bottom: 12px; }
   #gate .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+
+  .demo-note {
+    margin: 10px 0 0;
+    font-size: 13px;
+    opacity: 0.75;
+  }
 </style>
 </head>
 <body>
@@ -1552,6 +1558,7 @@
     textInput.focus();
     showAdminLinkIfAdmin();
     loadVoiceConfig();
+    showDemoIntro();
   }
 
   // The server only says "admin": true to a signed-in admin, so the
@@ -2598,10 +2605,70 @@
     }
   }
 
+  // Demo mode (no sign-in, sample shop): a welcome with sentences to try,
+  // each one tappable, so someone opening the app for the first time knows
+  // what to say. Shown again after Clear chat.
+  const DEMO_EXAMPLES = [
+    "2 bolt bik gaye",
+    "do darjan oil filter aaye",
+    "100 BOLT 16MM bik gaye",
+    "V-BELT A-42 ko hum patta bolte hain",
+    "5 patta aaye",
+    "kya khatam ho raha hai",
+    "aaj ki sale",
+  ];
+  let serverConfig = null;
+
+  async function showDemoIntro() {
+    if (!serverConfig) {
+      try {
+        serverConfig = await (await fetch("/auth/config")).json();
+      } catch (e) {
+        return;
+      }
+    }
+
+    if (!serverConfig.demo) return;
+
+    signoutBtn.classList.add("hidden");
+    if (messagesEl.children.length) return;
+
+    const el = addMessage(
+      "assistant",
+      "Namaste! Yeh ek demo dukaan hai, sample stock ke saath. Mic dabaakar Hindi, " +
+      "English ya Hinglish mein boliye, ya type kijiye. Yeh try kijiye:"
+    );
+    const body = el.querySelector(".msg-body");
+    const row = document.createElement("div");
+    row.className = "choice-buttons";
+
+    DEMO_EXAMPLES.forEach(function (example) {
+      const button = document.createElement("button");
+      button.textContent = example;
+      button.addEventListener("click", function () {
+        textInput.value = example;
+        sendMessage();
+      });
+      row.appendChild(button);
+    });
+
+    body.appendChild(row);
+
+    if (!serverConfig.ai) {
+      const note = document.createElement("p");
+      note.className = "demo-note";
+      note.textContent =
+        "AI key set nahi hai: abhi chat seedhe dukaan ke vaakya samajhti hai (bikri, maal aaya, " +
+        "stock, kya khatam ho raha hai, aaj ki sale). Poori AI ke liye README dekhiye.";
+      body.appendChild(note);
+    }
+  }
+
   async function clearConversation() {
     try {
       await callApi("/history", { method: "DELETE" });
       messagesEl.innerHTML = "";
+      showDemoIntro();
     } catch (err) {
       if (err.message !== "unauthorized") {
         addMessage("error", "Couldn't clear history: " + err.message);

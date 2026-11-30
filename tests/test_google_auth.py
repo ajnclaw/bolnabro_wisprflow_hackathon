@@ -157,7 +157,9 @@ class ServerAuthTests(ServerHarness):
     def test_config_is_public_and_exposes_only_the_client_id(self):
         response, data = self.request("GET", "/auth/config")
         self.assertEqual(response.status, 200)
-        self.assertEqual(data, {"google_client_id": "client-id.apps.googleusercontent.com"})
+        self.assertEqual(data["google_client_id"], "client-id.apps.googleusercontent.com")
+        self.assertEqual(set(data), {"google_client_id", "demo", "ai"})
+        self.assertFalse(data["demo"])
 
     def test_me_when_signed_out(self):
         response, data = self.request("GET", "/auth/me")
@@ -275,7 +277,8 @@ class GoogleDisabledTests(ServerHarness):
 
     def test_config_exposes_no_client_id(self):
         _, data = self.request("GET", "/auth/config")
-        self.assertEqual(data, {"google_client_id": None})
+        self.assertEqual(data["google_client_id"], None)
+        self.assertEqual(set(data), {"google_client_id", "demo", "ai"})
 
     def test_google_endpoint_refuses(self):
         response, _ = self.request("POST", "/auth/google", {"credential": "x.y.z"})

@@ -183,9 +183,14 @@ def _parse_response(raw):
     return AttrDict({"message": message, "usage": usage})
 
 
+class LLMUnavailable(RuntimeError):
+    """No key set, or the provider refused/failed the call. The responder
+    falls back to the offline command reader (agent/offline.py) on this."""
+
+
 def chat(component, model, messages, tools=None, logger=None):
     if not LLM_API_KEY:
-        raise RuntimeError(
+        raise LLMUnavailable(
             f"No API key configured for LLM_PROVIDER={LLM_PROVIDER!r} "
             f"(checked the real environment and the project's .env file)."
         )
@@ -214,11 +219,11 @@ def chat(component, model, messages, tools=None, logger=None):
             raw = json.loads(http_response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(
+        raise LLMUnavailable(
             f"{LLM_PROVIDER} API error {exc.code}: {body}"
         ) from exc
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"{LLM_PROVIDER} API unreachable: {exc.reason}") from exc
+        raise LLMUnavailable(f"{LLM_PROVIDER} API unreachable: {exc.reason}") from exc
 
     response = _parse_response(raw)
 
