@@ -66,7 +66,7 @@ model alone:
 ## What was built during the hackathon
 
 See the git history: the first commit is the app as it was before the
-hackathon; everything after is hackathon work (about 3,000 lines):
+hackathon; everything after is hackathon work (about 4,400 lines):
 Hindi quantity parser, large-quantity check, tap-to-choose, one-tap Undo,
 product aliases, Wispr Flow speech-to-text, the keyless command reader, demo
 mode with sample data, Docker setup, and 69 new tests (314 in total).
