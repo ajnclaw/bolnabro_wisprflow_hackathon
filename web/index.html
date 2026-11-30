@@ -1,0 +1,4227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Shop Inventory Assistant</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #1a1d24;
+    --bubble-user: #2d6cdf;
+    --bubble-assistant: #262a33;
+    --text: #e8eaed;
+    --text-dim: #9aa0a6;
+    --accent: #2d6cdf;
+    --error: #e05252;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  #app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+
+  header {
+    padding: 14px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid #2a2e37;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  header h1 {
+    font-size: 16px;
+    margin: 0;
+    font-weight: 600;
+  }
+
+  header button {
+    background: none;
+    border: 1px solid #3a3f4b;
+    color: var(--text-dim);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  header .header-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  #mute-btn.muted {
+    color: var(--error);
+    border-color: var(--error);
+  }
+
+  #mic-btn {
+    border: none;
+    border-radius: 50%;
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    background: #2a2e37;
+    color: var(--text);
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #mic-btn.listening {
+    background: var(--error);
+    animation: pulse 1.2s infinite;
+  }
+
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(224, 82, 82, 0.5); }
+    70% { box-shadow: 0 0 0 10px rgba(224, 82, 82, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(224, 82, 82, 0); }
+  }
+
+  #attach-btn {
+    border: none;
+    border-radius: 50%;
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    background: #2a2e37;
+    color: var(--text);
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Buy/Sale hint chooser -- shown right after tapping attach */
+  #hint-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    z-index: 11;
+  }
+
+  #hint-card {
+    width: 100%;
+    max-width: 480px;
+    background: var(--panel);
+    border-radius: 16px 16px 0 0;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  #hint-card h2 {
+    margin: 0 0 4px;
+    font-size: 16px;
+  }
+
+  .hint-option {
+    width: 100%;
+    padding: 14px;
+    border-radius: 10px;
+    border: none;
+    background: #2a2e37;
+    color: var(--text);
+    font-size: 15px;
+    text-align: left;
+  }
+
+  .hint-option.secondary {
+    color: var(--text-dim);
+    text-align: center;
+  }
+
+  /* Bulk-import preview overlay */
+  #import-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    z-index: 10;
+  }
+
+  #import-card {
+    width: 100%;
+    max-width: 480px;
+    max-height: 80vh;
+    background: var(--panel);
+    border-radius: 16px 16px 0 0;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  #import-card h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  #import-summary {
+    color: var(--text-dim);
+    font-size: 14px;
+    margin: 0;
+  }
+
+  /* Import review table -- same visual language as the full inventory
+     view (see #inventory-table), scoped to fit inside the bottom-sheet
+     card. Confirmed complaint: this used to be a column of plain text
+     lines, hard to scan for 90 items at once. */
+  #import-table-wrap {
+    overflow-y: auto;
+    flex: 1;
+  }
+
+  #import-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  #import-table th {
+    text-align: left;
+    color: var(--text-dim);
+    font-weight: 600;
+    font-size: 11px;
+    text-transform: uppercase;
+    padding: 6px 8px;
+    border-bottom: 1px solid #2a2e37;
+    position: sticky;
+    top: 0;
+    background: var(--panel);
+  }
+
+  #import-table td {
+    padding: 8px;
+    border-bottom: 1px solid #2a2e37;
+    vertical-align: top;
+  }
+
+  #import-table td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  #import-table .import-item-note {
+    color: var(--text-dim);
+    font-size: 11px;
+    margin-top: 2px;
+  }
+
+  #import-table tr.result-success { background: rgba(76, 175, 80, 0.08); }
+  #import-table tr.result-failed { background: rgba(224, 82, 82, 0.1); }
+
+  #import-table .result-note {
+    font-size: 11px;
+    margin-top: 2px;
+  }
+
+  #import-table tr.result-success .result-note { color: #4caf50; }
+  #import-table tr.result-failed .result-note { color: var(--error); }
+
+  #import-table tr.conflict td {
+    background: rgba(224, 168, 34, 0.08);
+  }
+
+  .conflict-label {
+    color: #e0a822;
+    font-size: 12px;
+    margin-bottom: 6px;
+  }
+
+  .conflict-row-body input {
+    width: 100%;
+    margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid #3a3f4b;
+    background: #1f232b;
+    color: var(--text);
+    font-size: 14px;
+  }
+
+  .conflict-image {
+    display: block;
+    max-width: 160px;
+    max-height: 120px;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    object-fit: contain;
+    background: #1f232b;
+  }
+
+  /* Side-by-side layout for a grouped same-name conflict -- every
+     item sharing the name sits in its own column so the owner can
+     actually compare them instead of hunting for the other one
+     elsewhere in the list. */
+  .conflict-group-items {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+  }
+
+  .conflict-group-item {
+    flex: 1;
+    min-width: 150px;
+    background: #1f232b;
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+
+  .conflict-group-item-meta {
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+
+  .conflict-group-item-meta .field {
+    padding: 1px 0;
+  }
+
+  /* An imported row whose name exactly matches an item already in the
+     catalog -- see _flag_existing_matches. Styled distinctly from a
+     same-batch name_conflict (blue, not amber) since it's a different
+     question: "is this the same product?" vs "tell these two apart". */
+  #import-table tr.existing-match td {
+    background: rgba(45, 108, 223, 0.1);
+  }
+
+  .existing-match-label {
+    color: var(--accent);
+    font-size: 12px;
+    margin-bottom: 8px;
+  }
+
+  .existing-match-compare {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+
+  .existing-match-col {
+    flex: 1;
+    background: #1f232b;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .existing-match-col-title {
+    color: var(--text-dim);
+    font-size: 11px;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+
+  .existing-match-col img {
+    display: block;
+    width: 100%;
+    max-height: 90px;
+    object-fit: contain;
+    border-radius: 6px;
+    margin-bottom: 6px;
+    background: #15181e;
+  }
+
+  .existing-match-col div.field {
+    padding: 1px 0;
+  }
+
+  .existing-match-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .existing-match-actions button {
+    flex: 1;
+    padding: 10px;
+    border-radius: 8px;
+    border: none;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .existing-match-restock-btn { background: var(--accent); color: white; }
+  .existing-match-new-btn { background: #2a2e37; color: var(--text); }
+
+  .existing-match-name-input {
+    width: 100%;
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid #3a3f4b;
+    background: #1f232b;
+    color: var(--text);
+    font-size: 14px;
+  }
+
+  .existing-match-resolved {
+    font-size: 13px;
+    color: #4caf50;
+  }
+
+  #import-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  #import-actions button {
+    flex: 1;
+    padding: 12px;
+    border-radius: 10px;
+    border: none;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  #import-confirm-btn { background: var(--accent); color: white; }
+  #import-cancel-btn { background: #2a2e37; color: var(--text); }
+
+  /* Inventory table view -- a real table + totals, not a chat reply */
+  #inventory-overlay {
+    position: fixed;
+    inset: 0;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    z-index: 12;
+  }
+
+  #inventory-header {
+    padding: 14px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid #2a2e37;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  #inventory-header h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  #inventory-close-btn {
+    background: none;
+    border: 1px solid #3a3f4b;
+    color: var(--text-dim);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  #inventory-filter-bar {
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid #2a2e37;
+  }
+
+  #inventory-filter-input {
+    width: 100%;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid #3a3f4b;
+    background: #2a2e37;
+    color: var(--text);
+    font-size: 14px;
+  }
+
+  #inventory-table-wrap {
+    flex: 1;
+    overflow: auto;
+    padding: 12px 16px;
+  }
+
+  #inventory-table th.sortable {
+    cursor: pointer;
+    user-select: none;
+  }
+
+  #inventory-table th.sortable:hover {
+    color: var(--text);
+  }
+
+  #inventory-table th .sort-indicator {
+    font-size: 10px;
+  }
+
+  #inventory-table td.editable-cell {
+    cursor: pointer;
+  }
+
+  #inventory-table td.editable-cell:not(.editing):hover {
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-underline-offset: 3px;
+  }
+
+  #inventory-table td.editing {
+    white-space: normal;
+  }
+
+  .inline-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 140px;
+  }
+
+  .inline-edit-input {
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid #3a3f4b;
+    background: #1f232b;
+    color: var(--text);
+    font-size: 13px;
+  }
+
+  .inline-edit-buttons {
+    display: flex;
+    gap: 6px;
+  }
+
+  .inline-edit-buttons button {
+    flex: 1;
+    padding: 6px;
+    border-radius: 6px;
+    border: none;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .inline-edit-save { background: var(--accent); color: white; }
+  .inline-edit-cancel { background: #2a2e37; color: var(--text); }
+
+  .inline-edit-error {
+    color: var(--error);
+    font-size: 11px;
+  }
+
+  #inventory-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+
+  #inventory-table th {
+    text-align: left;
+    color: var(--text-dim);
+    font-weight: 600;
+    font-size: 12px;
+    text-transform: uppercase;
+    padding: 8px 10px;
+    border-bottom: 1px solid #2a2e37;
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+  }
+
+  #inventory-table td {
+    padding: 10px;
+    border-bottom: 1px solid #1f232b;
+  }
+
+  #inventory-table tr.low-stock td.item-name-cell {
+    color: var(--error);
+  }
+
+  #inventory-table td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  #inventory-table th.num {
+    text-align: right;
+  }
+
+  .inventory-row-image {
+    display: block;
+    width: 40px;
+    height: 40px;
+    object-fit: contain;
+    border-radius: 6px;
+    background: #1f232b;
+  }
+
+  #inventory-table .image-cell-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .photo-btn {
+    background: #1f232b;
+    color: #cfd3dc;
+    border: 1px solid #2a2e37;
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .photo-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .photo-menu {
+    position: fixed;
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    min-width: 190px;
+    background: #1f232b;
+    border: 1px solid #2a2e37;
+    border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+  }
+
+  .photo-menu button {
+    background: none;
+    border: 0;
+    color: #e6e8ee;
+    font-size: 15px;
+    text-align: left;
+    padding: 14px 16px;
+    cursor: pointer;
+  }
+
+  .photo-menu button + button {
+    border-top: 1px solid #2a2e37;
+  }
+
+  .photo-menu button:active {
+    background: #2a2e37;
+  }
+
+  #inventory-summary-bar {
+    padding: 14px 16px;
+    background: var(--panel);
+    border-top: 1px solid #2a2e37;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    font-size: 13px;
+  }
+
+  #inventory-summary-bar .stat-value {
+    font-size: 18px;
+    font-weight: 700;
+    display: block;
+  }
+
+  #inventory-summary-bar .stat-label {
+    color: var(--text-dim);
+  }
+
+  #messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .msg {
+    max-width: 82%;
+    padding: 10px 14px;
+    border-radius: 14px;
+    line-height: 1.4;
+    font-size: 15px;
+    white-space: pre-wrap;
+  }
+
+  .msg.user {
+    align-self: flex-end;
+    background: var(--bubble-user);
+    color: white;
+    border-bottom-right-radius: 4px;
+  }
+
+  .msg.assistant {
+    align-self: flex-start;
+    background: var(--bubble-assistant);
+    border-bottom-left-radius: 4px;
+  }
+
+  .msg.error {
+    align-self: flex-start;
+    background: transparent;
+    color: var(--error);
+    font-size: 13px;
+  }
+
+  .msg.pending {
+    opacity: 0.5;
+  }
+
+  .msg-time {
+    display: block;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.55);
+    margin-top: 4px;
+    text-align: right;
+  }
+
+  .msg.assistant .msg-time, .msg.error .msg-time {
+    color: var(--text-dim);
+  }
+
+  .msg-feedback {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .msg-feedback button {
+    background: none;
+    border: 1px solid #3a3f4b;
+    border-radius: 6px;
+    color: var(--text-dim);
+    font-size: 13px;
+    padding: 2px 8px;
+    opacity: 0.7;
+  }
+
+  .msg-feedback button.chosen {
+    opacity: 1;
+    border-color: var(--accent);
+    color: var(--text);
+  }
+
+  .msg-image {
+    display: block;
+    max-width: 100%;
+    max-height: 260px;
+    border-radius: 10px;
+    margin-bottom: 4px;
+    object-fit: contain;
+  }
+
+  /* A chat reply carrying a multi-item result (see renderChatItemsTable)
+     needs more room than a normal text bubble -- same table layout as
+     the full inventory view, just compact enough to sit inside a
+     chat message. */
+  .msg.has-table {
+    max-width: 100%;
+  }
+
+  .chat-items-table-wrap {
+    overflow-x: auto;
+    margin-top: 8px;
+    border-radius: 10px;
+    background: #1f232b;
+  }
+
+  .chat-items-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  .chat-items-table th {
+    text-align: left;
+    color: var(--text-dim);
+    font-weight: 600;
+    font-size: 11px;
+    text-transform: uppercase;
+    padding: 7px 8px;
+    border-bottom: 1px solid #2a2e37;
+    white-space: nowrap;
+  }
+
+  .chat-items-table td {
+    padding: 7px 8px;
+    border-bottom: 1px solid #2a2e37;
+  }
+
+  .chat-items-table tr:last-child td {
+    border-bottom: none;
+  }
+
+  .chat-items-table .image-cell-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .chat-items-table td.editable-cell {
+    cursor: pointer;
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-underline-offset: 3px;
+    text-decoration-color: #4a4f5c;
+  }
+
+  .chat-items-table td.editing {
+    white-space: normal;
+    text-decoration: none;
+  }
+
+  .chat-items-table .inline-edit {
+    min-width: 120px;
+  }
+
+  /* On a phone the long category text pushes Stock/Cost/Sale off-screen,
+     and those are the cells that get tapped. The item name stays. */
+  @media (max-width: 520px) {
+    .chat-items-table th:first-child,
+    .chat-items-table td:first-child {
+      display: none;
+    }
+  }
+
+  .chat-items-hint {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+
+  .chat-items-table td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* Proposed-new-item card -- add_item never writes anything until
+     the owner explicitly accepts it here (see responder.py's
+     interception of the add_item tool call). */
+  .pending-item-card {
+    margin-top: 8px;
+    background: #1f232b;
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+
+  .pending-item-title {
+    color: var(--accent);
+    font-size: 11px;
+    text-transform: uppercase;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+
+  .pending-item-fields .field {
+    padding: 1px 0;
+  }
+
+  .pending-item-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .pending-item-actions button {
+    flex: 1;
+    padding: 9px;
+    border-radius: 8px;
+    border: none;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .pending-item-accept-btn { background: var(--accent); color: white; }
+  .pending-item-reject-btn { background: #2a2e37; color: var(--text); }
+
+  .pending-item-status {
+    font-size: 12px;
+    margin-top: 6px;
+  }
+
+  .pending-item-status-success { color: #4caf50; }
+  .pending-item-status-error { color: var(--error); }
+
+  .msg-file-chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(0, 0, 0, 0.15);
+    border-radius: 10px;
+    padding: 8px 10px;
+    margin-bottom: 4px;
+    font-size: 13px;
+  }
+
+  #composer {
+    display: flex;
+    gap: 8px;
+    padding: 12px;
+    background: var(--panel);
+    border-top: 1px solid #2a2e37;
+  }
+
+  #composer input {
+    flex: 1;
+    border: none;
+    border-radius: 20px;
+    padding: 12px 16px;
+    background: #2a2e37;
+    color: var(--text);
+    font-size: 15px;
+  }
+
+  #composer input:focus {
+    outline: 2px solid var(--accent);
+  }
+
+  #composer button {
+    border: none;
+    border-radius: 20px;
+    padding: 0 18px;
+    background: var(--accent);
+    color: white;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  #composer button:disabled {
+    opacity: 0.5;
+  }
+
+  /* One-time token setup screen */
+  #setup {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 24px;
+    gap: 14px;
+    text-align: center;
+  }
+
+  #setup p {
+    color: var(--text-dim);
+    font-size: 14px;
+    max-width: 320px;
+    margin: 0;
+  }
+
+  #setup input {
+    width: 100%;
+    max-width: 320px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid #3a3f4b;
+    background: #2a2e37;
+    color: var(--text);
+    font-size: 15px;
+  }
+
+  #setup button {
+    width: 100%;
+    max-width: 320px;
+    padding: 12px;
+    border-radius: 10px;
+    border: none;
+    background: var(--accent);
+    color: white;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  #setup-error {
+    color: var(--error);
+    font-size: 13px;
+    min-height: 16px;
+  }
+
+  #google-section, #token-section {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+  }
+
+  #setup .link-btn {
+    background: none;
+    color: var(--text-dim);
+    font-size: 13px;
+    font-weight: 400;
+    text-decoration: underline;
+    padding: 4px;
+  }
+
+  .hidden { display: none !important; }
+
+  /* ---- Guided sale, business panel and registration gate ------------ */
+  .header-actions { flex-wrap: wrap; justify-content: flex-end; }
+  header h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  #sale-btn { color: #fff; background: var(--accent); border-color: var(--accent); }
+  #text-input { min-width: 0; }
+  /* Registration / waiting screen: only Sign out makes sense up there. */
+  .header-actions.gate-mode > button:not(#signout-btn) { display: none; }
+
+  /* Phone: the business name gets its own line, the buttons sit under it. */
+  @media (max-width: 520px) {
+    header { flex-wrap: wrap; gap: 8px; }
+    header h1 { flex: 1 1 100%; }
+    header .header-actions { width: 100%; justify-content: flex-start; }
+  }
+
+  .sheet-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    z-index: 12;
+  }
+
+  .sheet-card {
+    width: 100%;
+    max-width: 560px;
+    max-height: 94vh;
+    background: var(--panel);
+    border-radius: 16px 16px 0 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  @media (min-width: 700px) {
+    .sheet-overlay { align-items: center; }
+    .sheet-card { border-radius: 16px; max-height: 88vh; }
+  }
+
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 14px 16px 10px;
+    border-bottom: 1px solid #2a2e37;
+  }
+
+  .sheet-head h2 { margin: 0; font-size: 16px; }
+
+  .sheet-x {
+    background: none;
+    border: 1px solid #3a3f4b;
+    color: var(--text-dim);
+    border-radius: 8px;
+    width: 36px;
+    height: 36px;
+    font-size: 16px;
+  }
+
+  .sheet-body {
+    padding: 12px 16px;
+    overflow-y: auto;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .sheet-foot {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    border-top: 1px solid #2a2e37;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .sheet-foot:empty { display: none; }
+
+  .sheet-card input,
+  .sheet-card select,
+  .sheet-card textarea,
+  #gate input {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid #3a3f4b;
+    background: #1f232b;
+    color: var(--text);
+    font-size: 16px;
+    font-family: inherit;
+  }
+
+  .sheet-card textarea { min-height: 70px; resize: vertical; }
+
+  .sheet-card label,
+  #gate label {
+    display: block;
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-bottom: 4px;
+  }
+
+  .btn {
+    border: none;
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 15px;
+    background: #2a2e37;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .btn.primary { background: var(--accent); color: #fff; font-weight: 600; }
+  .btn.danger { background: transparent; border: 1px solid var(--error); color: var(--error); }
+  .btn.small { padding: 6px 10px; font-size: 13px; border-radius: 8px; }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .sheet-foot .btn { flex: 1 1 auto; }
+
+  .sale-ready {
+    background: rgba(76, 175, 80, 0.12);
+    border: 1px solid rgba(76, 175, 80, 0.4);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 14px;
+  }
+
+  .sale-note {
+    background: rgba(224, 168, 34, 0.12);
+    border: 1px solid rgba(224, 168, 34, 0.45);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+
+  .sale-error { color: var(--error); font-size: 13px; }
+
+  .sale-section-title {
+    font-size: 11px;
+    text-transform: uppercase;
+    font-weight: 600;
+    color: var(--text-dim);
+    margin: 2px 0 6px;
+  }
+
+  .result-list { display: flex; flex-direction: column; gap: 6px; }
+
+  .result-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: left;
+    width: 100%;
+    background: #1f232b;
+    border: 1px solid #2a2e37;
+    border-radius: 10px;
+    padding: 10px 12px;
+    color: var(--text);
+    font-size: 14px;
+    cursor: pointer;
+  }
+
+  .result-row.picked { border-color: var(--accent); background: rgba(45, 108, 223, 0.16); }
+  .result-row .meta { color: var(--text-dim); font-size: 12px; margin-top: 2px; }
+  .result-row .price { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; text-align: right; }
+  .result-row .tick { width: 20px; color: var(--accent); font-weight: 700; flex-shrink: 0; }
+
+  .pick-card {
+    background: #1f232b;
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .pick-card .name { font-weight: 600; font-size: 14px; }
+  .pick-card .stock { color: var(--text-dim); font-size: 12px; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .field-row.three { grid-template-columns: 1fr 1fr 1.1fr; }
+  .field-row .wide { grid-column: 1 / -1; }
+
+  .cart-line {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid #2a2e37;
+    font-size: 14px;
+  }
+
+  .cart-line .sub { color: var(--text-dim); font-size: 12px; }
+  .cart-line .amt { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .cart-line .rm { grid-column: 2; justify-self: end; }
+
+  .totals-box {
+    background: #1f232b;
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 14px;
+  }
+
+  .totals-box .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .totals-box .row.total { font-size: 17px; font-weight: 700; border-top: 1px solid #2a2e37; padding-top: 8px; }
+  .totals-box .rate { width: 90px; }
+  .totals-box .rate input { padding: 6px 8px; text-align: right; }
+
+  .biz-tabs { display: flex; gap: 6px; padding: 8px 16px 0; }
+  .biz-tab {
+    flex: 1;
+    background: none;
+    border: 1px solid #3a3f4b;
+    color: var(--text-dim);
+    border-radius: 8px 8px 0 0;
+    padding: 8px 6px;
+    font-size: 13px;
+  }
+  .biz-tab.active { color: var(--text); border-color: var(--accent); background: rgba(45, 108, 223, 0.14); }
+
+  .list-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid #2a2e37;
+    font-size: 14px;
+  }
+
+  .list-row .meta { color: var(--text-dim); font-size: 12px; overflow-wrap: anywhere; }
+  .list-row .main { min-width: 0; }
+  .list-row .actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .chip { font-size: 11px; background: #2a2e37; color: var(--text-dim); border-radius: 10px; padding: 2px 8px; }
+
+  /* Registration / waiting-for-approval screen */
+  #gate {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 16px;
+    max-width: 520px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  #gate h2 { margin: 0 0 6px; font-size: 18px; }
+  #gate p { color: var(--text-dim); font-size: 14px; line-height: 1.5; }
+  #gate .field { margin-bottom: 12px; }
+  #gate .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <header>
+    <h1 id="app-title">Shop Inventory</h1>
+    <div class="header-actions">
+      <button id="admin-btn" class="hidden" title="Admin dashboard">Admin</button>
+      <button id="sale-btn" title="Make a bill">🧾 Sale</button>
+      <button id="biz-btn" title="Bills, business details and team">🏢</button>
+      <button id="inventory-btn" title="View full inventory table">📊</button>
+      <button id="mute-btn" title="Toggle spoken replies">🔊</button>
+      <button id="clear-btn">Clear chat</button>
+      <button id="signout-btn" class="hidden" title="Sign out of this device">Sign out</button>
+    </div>
+  </header>
+
+  <!-- Shown until signed in: Google sign-in when the server has it
+       configured, with the access token as a fallback -->
+  <div id="setup">
+    <div id="google-section" class="hidden">
+      <p>Sign in with the Google account that's allowed to use this shop's
+         inventory.</p>
+      <div id="google-button"></div>
+      <button id="show-token-btn" class="link-btn">Use an access token instead</button>
+    </div>
+    <div id="token-section" class="hidden">
+      <p>Enter the access token for this shop's inventory server. You only
+         need to do this once on this device.</p>
+      <input id="token-input" type="password" placeholder="Access token" autocomplete="off">
+      <button id="token-save">Save and connect</button>
+    </div>
+    <div id="setup-error"></div>
+  </div>
+
+  <!-- Main chat UI, hidden until a token is set -->
+  <div id="chat" class="hidden" style="display: contents;">
+    <div id="messages"></div>
+    <div id="composer">
+      <button id="attach-btn" title="Import from file/photo">📎</button>
+      <input id="file-input" type="file" accept=".txt,.csv,.pdf,image/*" capture="environment" class="hidden">
+      <button id="mic-btn" title="Voice input">🎤</button>
+      <input id="text-input" type="text" placeholder="Type a message..." autocomplete="off">
+      <button id="send-btn">Send</button>
+    </div>
+  </div>
+
+  <!-- Registration form / "waiting for approval" / "no business" screen,
+       shown instead of the chat when the signed-in person has no usable
+       business (see enterApp in the script) -->
+  <div id="gate" class="hidden"></div>
+
+  <!-- Guided sale: search products, pick quantity/price/discount, repeat,
+       Finalize, buyer details, bill. Filled in by the script. -->
+  <div id="sale-overlay" class="sheet-overlay hidden">
+    <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sale-title">
+      <div class="sheet-head">
+        <h2 id="sale-title">New sale</h2>
+        <button id="sale-close" class="sheet-x" type="button" aria-label="Close">&#10005;</button>
+      </div>
+      <div id="sale-body" class="sheet-body"></div>
+      <div id="sale-foot" class="sheet-foot"></div>
+    </div>
+  </div>
+
+  <!-- Business: bills, details, team -->
+  <div id="biz-overlay" class="sheet-overlay hidden">
+    <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="biz-title">
+      <div class="sheet-head">
+        <h2 id="biz-title">Business</h2>
+        <button id="biz-close" class="sheet-x" type="button" aria-label="Close">&#10005;</button>
+      </div>
+      <div id="biz-tabs" class="biz-tabs"></div>
+      <div id="biz-body" class="sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- Shown right after tapping attach, before the file picker opens.
+       Telling the extractor upfront whether this is a purchase or a
+       sale removes the hardest part of its job -- a buy bill and a
+       sale bill can look structurally identical, so this is strictly
+       better information than anything it could infer from the file
+       itself. -->
+  <div id="hint-overlay" class="hidden">
+    <div id="hint-card">
+      <h2>What kind of bill is this?</h2>
+      <button id="hint-buy-btn" class="hint-option">📥 Purchase bill (stock coming in)</button>
+      <button id="hint-sale-btn" class="hint-option">📤 Sale bill (stock going out)</button>
+      <button id="hint-catalog-btn" class="hint-option">📋 Supplier price list / catalog</button>
+      <button id="hint-auto-btn" class="hint-option">✨ Not sure -- let it figure it out</button>
+      <button id="hint-cancel-btn" class="hint-option secondary">Cancel</button>
+    </div>
+  </div>
+
+  <!-- Bulk-import preview: shown after /upload extracts candidate
+       items, until the owner confirms or cancels. Nothing in here has
+       touched inventory.db yet. -->
+  <div id="import-overlay" class="hidden">
+    <div id="import-card">
+      <h2>Review before saving</h2>
+      <p id="import-summary"></p>
+      <div id="import-table-wrap">
+        <table id="import-table">
+          <thead>
+            <tr>
+              <th>Category</th>
+              <th>Item</th>
+              <th>Image</th>
+              <th class="num">Qty</th>
+              <th class="num">Price</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="import-table-body"></tbody>
+        </table>
+      </div>
+      <div id="import-actions">
+        <button id="import-cancel-btn">Cancel</button>
+        <button id="import-confirm-btn">Confirm &amp; Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Inventory table view -- fetched fresh from GET /inventory, no
+       LLM involved, so it's always exact and always fast. -->
+  <div id="inventory-overlay" class="hidden">
+    <div id="inventory-header">
+      <button id="inventory-close-btn">&larr; Back</button>
+      <h2>Full Inventory</h2>
+    </div>
+    <div id="inventory-filter-bar">
+      <input id="inventory-filter-input" type="text" placeholder="Filter by category or item name...">
+    </div>
+    <div id="inventory-table-wrap">
+      <table id="inventory-table">
+        <thead>
+          <tr>
+            <th class="sortable" data-sort-key="category">Category <span class="sort-indicator"></span></th>
+            <th class="sortable" data-sort-key="name">Item <span class="sort-indicator"></span></th>
+            <th>Image</th>
+            <th class="num sortable" data-sort-key="current_quantity">Stock <span class="sort-indicator"></span></th>
+            <th class="num sortable" data-sort-key="cost_price">Cost <span class="sort-indicator"></span></th>
+            <th class="num sortable" data-sort-key="sale_price">Sale <span class="sort-indicator"></span></th>
+          </tr>
+        </thead>
+        <tbody id="inventory-table-body"></tbody>
+      </table>
+    </div>
+    <div id="inventory-summary-bar">
+      <div>
+        <span id="stat-total-items" class="stat-value">--</span>
+        <span class="stat-label">Items</span>
+      </div>
+      <div>
+        <span id="stat-total-units" class="stat-value">--</span>
+        <span class="stat-label">Total units</span>
+      </div>
+      <div>
+        <span id="stat-low-stock" class="stat-value">--</span>
+        <span class="stat-label">Low stock</span>
+      </div>
+      <div>
+        <span id="stat-total-value" class="stat-value">--</span>
+        <span class="stat-label">Est. value</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const TOKEN_KEY = "agent_token";
+  const MUTE_KEY = "agent_tts_muted";
+
+  const setupEl = document.getElementById("setup");
+  const chatEl = document.getElementById("chat");
+  const messagesEl = document.getElementById("messages");
+  const textInput = document.getElementById("text-input");
+  const sendBtn = document.getElementById("send-btn");
+  const clearBtn = document.getElementById("clear-btn");
+  const micBtn = document.getElementById("mic-btn");
+  const muteBtn = document.getElementById("mute-btn");
+  const tokenInput = document.getElementById("token-input");
+  const tokenSave = document.getElementById("token-save");
+  const setupError = document.getElementById("setup-error");
+  const googleSection = document.getElementById("google-section");
+  const googleButton = document.getElementById("google-button");
+  const tokenSection = document.getElementById("token-section");
+  const showTokenBtn = document.getElementById("show-token-btn");
+  const signoutBtn = document.getElementById("signout-btn");
+  const attachBtn = document.getElementById("attach-btn");
+  const fileInput = document.getElementById("file-input");
+  const importOverlay = document.getElementById("import-overlay");
+  const importSummary = document.getElementById("import-summary");
+  const importTableBody = document.getElementById("import-table-body");
+  const importCancelBtn = document.getElementById("import-cancel-btn");
+  const importConfirmBtn = document.getElementById("import-confirm-btn");
+  const hintOverlay = document.getElementById("hint-overlay");
+  const hintBuyBtn = document.getElementById("hint-buy-btn");
+  const hintSaleBtn = document.getElementById("hint-sale-btn");
+  const hintCatalogBtn = document.getElementById("hint-catalog-btn");
+  const hintAutoBtn = document.getElementById("hint-auto-btn");
+  const hintCancelBtn = document.getElementById("hint-cancel-btn");
+  const inventoryBtn = document.getElementById("inventory-btn");
+  const inventoryOverlay = document.getElementById("inventory-overlay");
+  const inventoryCloseBtn = document.getElementById("inventory-close-btn");
+  const inventoryTableBody = document.getElementById("inventory-table-body");
+
+  function getToken() {
+    return localStorage.getItem(TOKEN_KEY) || "";
+  }
+
+  function setToken(token) {
+    localStorage.setItem(TOKEN_KEY, token);
+  }
+
+  function clearToken() {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+
+  // Headers for every authenticated request. The session cookie rides
+  // along automatically; X-Requested-With is what the server requires on
+  // cookie-authenticated writes (cross-site forgery protection), and the
+  // bearer token is only sent when one was typed in as the fallback.
+  function authHeaders(extra) {
+    const headers = { "X-Requested-With": "shop-ui", ...extra };
+    const token = getToken();
+    if (token) headers.Authorization = "Bearer " + token;
+    return headers;
+  }
+
+  function showSetup(message) {
+    setupEl.classList.remove("hidden");
+    chatEl.classList.add("hidden");
+    document.getElementById("gate").classList.add("hidden");
+    signoutBtn.classList.add("hidden");
+    setupError.textContent = message || "";
+    initSignIn();
+  }
+
+  function showChat() {
+    setupEl.classList.add("hidden");
+    chatEl.classList.remove("hidden");
+    signoutBtn.classList.remove("hidden");
+    textInput.focus();
+    showAdminLinkIfAdmin();
+  }
+
+  // The server only says "admin": true to a signed-in admin, so the
+  // button simply stays hidden for everyone else (and the page behind it
+  // refuses them anyway -- this is convenience, not the access check).
+  async function showAdminLinkIfAdmin() {
+    try {
+      const me = await (await fetch("/auth/me")).json();
+      if (me.admin) document.getElementById("admin-btn").classList.remove("hidden");
+    } catch (e) {
+      // No admin button; nothing else depends on it.
+    }
+  }
+
+  document.getElementById("admin-btn").addEventListener("click", function () {
+    location.href = "/admin";
+  });
+
+  // Shows Google's button when the server has Google sign-in configured,
+  // otherwise the plain access-token form.
+  let googleStarted = false;
+
+  async function initSignIn() {
+    let clientId = null;
+
+    try {
+      const response = await fetch("/auth/config");
+      clientId = (await response.json()).google_client_id;
+    } catch (e) {
+      // Server unreachable -- fall through to the token form.
+    }
+
+    if (!clientId) {
+      googleSection.classList.add("hidden");
+      tokenSection.classList.remove("hidden");
+      return;
+    }
+
+    googleSection.classList.remove("hidden");
+    tokenSection.classList.add("hidden");
+
+    if (googleStarted) return;
+    googleStarted = true;
+
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.onload = function () {
+      google.accounts.id.initialize({
+        client_id: clientId,
+        callback: onGoogleCredential,
+      });
+      google.accounts.id.renderButton(googleButton, {
+        theme: "filled_blue",
+        size: "large",
+        text: "signin_with",
+      });
+    };
+    script.onerror = function () {
+      googleStarted = false;
+      setupError.textContent = "Couldn't load Google sign-in. Check your connection.";
+    };
+    document.head.appendChild(script);
+  }
+
+  async function onGoogleCredential(googleResponse) {
+    setupError.textContent = "";
+
+    try {
+      const response = await fetch("/auth/google", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ credential: googleResponse.credential }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        setupError.textContent = data.error || "Sign-in failed.";
+        return;
+      }
+
+      enterApp();
+    } catch (e) {
+      setupError.textContent = "Sign-in failed. Try again.";
+    }
+  }
+
+  async function signOut() {
+    try {
+      await fetch("/auth/logout", { method: "POST", headers: authHeaders() });
+    } catch (e) {
+      // Still clear this device's token and reload below.
+    }
+
+    clearToken();
+    location.reload();
+  }
+
+  function formatTime(date) {
+    date = date || new Date();
+    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
+  // Every message bubble is .msg > (.msg-body, .msg-time) -- kept as
+  // two separate children (not one textContent blob) so later code
+  // can replace just the body (e.g. "..." -> the real reply) via
+  // setMessageBody() without wiping out the timestamp alongside it.
+  function addMessage(role, text) {
+    const el = document.createElement("div");
+    el.className = "msg " + role;
+
+    const body = document.createElement("div");
+    body.className = "msg-body";
+    body.textContent = text;
+    el.appendChild(body);
+
+    const time = document.createElement("span");
+    time.className = "msg-time";
+    time.textContent = formatTime();
+    el.appendChild(time);
+
+    messagesEl.appendChild(el);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return el;
+  }
+
+  function setMessageBody(el, text) {
+    const body = el.querySelector(".msg-body");
+    if (body) body.textContent = text;
+  }
+
+  // Fetches a product image with the real Authorization header (a
+  // plain <img src> can't send custom headers, so a direct URL would
+  // either have to be unauthenticated -- inconsistent with every other
+  // endpoint here -- or just fail) and turns it into a blob URL the
+  // <img> tag can actually use.
+  async function loadAuthenticatedImage(url) {
+    const response = await fetch(url, { headers: authHeaders() });
+
+    if (!response.ok) throw new Error("Image request failed: " + response.status);
+
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
+  }
+
+  // Fetches and appends an <img> into any container element -- used
+  // both for a chat reply's .msg-body and for the import-conflict
+  // card below (same auth-blob mechanism either way).
+  async function appendAuthenticatedImage(container, imageUrl, imgClassName) {
+    try {
+      const blobUrl = await loadAuthenticatedImage(imageUrl);
+      const img = document.createElement("img");
+      img.className = imgClassName;
+      img.src = blobUrl;
+      container.appendChild(img);
+    } catch (err) {
+      // Non-fatal -- the surrounding text/UI already rendered; a
+      // missing/broken picture just means no image shows up.
+    }
+  }
+
+  async function appendImageToMessage(el, imageUrl) {
+    const body = el.querySelector(".msg-body");
+    if (body) await appendAuthenticatedImage(body, imageUrl, "msg-image");
+  }
+
+  // Renders a multi-item chat result (search_items matching several
+  // things, list_inventory, list_low_stock) as a real table instead of
+  // the model describing each item in a paragraph -- confirmed
+  // complaint: asking about "fuel filter" came back as 4 products'
+  // worth of prose. Same Category/Item/Image/Stock/Price layout as the
+  // full inventory view, sorted by category (already done server-side
+  // in agent_server.py's _serialize_item_list, but sorted again here
+  // too since it's cheap and keeps this function correct even if a
+  // future caller hands it unsorted data).
+  function renderChatItemsTable(el, items) {
+    const body = el.querySelector(".msg-body");
+    if (!body || !items || items.length === 0) return;
+
+    el.classList.add("has-table");
+
+    const sorted = items.slice().sort(function (a, b) {
+      const catA = (a.category || "").toLowerCase();
+      const catB = (b.category || "").toLowerCase();
+      if (catA !== catB) return catA < catB ? -1 : 1;
+      return (a.name || "").localeCompare(b.name || "");
+    });
+
+    const wrap = document.createElement("div");
+    wrap.className = "chat-items-table-wrap";
+
+    const table = document.createElement("table");
+    table.className = "chat-items-table";
+    table.innerHTML =
+      "<thead><tr><th>Category</th><th>Item</th><th>Image</th>" +
+      "<th class=\"num\">Stock</th><th class=\"num\">Cost</th>" +
+      "<th class=\"num\">Sale</th></tr></thead>";
+
+    const tbody = document.createElement("tbody");
+
+    sorted.forEach(function (item) {
+      const row = document.createElement("tr");
+
+      const categoryCell = document.createElement("td");
+      categoryCell.textContent = item.category || "--";
+      row.appendChild(categoryCell);
+
+      const nameCell = document.createElement("td");
+      nameCell.textContent = item.name || "";
+      row.appendChild(nameCell);
+
+      const imageCell = document.createElement("td");
+      row.appendChild(imageCell);
+
+      const imageInner = document.createElement("div");
+      imageInner.className = "image-cell-inner";
+      imageCell.appendChild(imageInner);
+
+      // The picture is shown after the button (it arrives asynchronously),
+      // so the button stays at a fixed spot while the picture changes.
+      function showPicture() {
+        imageInner.querySelectorAll("img").forEach(function (img) {
+          img.remove();
+        });
+        if (item.image_url) {
+          appendAuthenticatedImage(imageInner, item.image_url, "inventory-row-image");
+        }
+      }
+
+      const photoBtn = document.createElement("button");
+      photoBtn.className = "photo-btn";
+      photoBtn.textContent = "📷";
+      photoBtn.title = "Add or change this product's photo (camera or gallery)";
+      photoBtn.setAttribute("aria-label", photoBtn.title);
+      photoBtn.addEventListener("click", function () {
+        showPhotoMenu(item, photoBtn, function (imagePath) {
+          item.image_url = "/product_images/" + imagePath.split("/").pop();
+          photoBtn.disabled = false;
+          photoBtn.textContent = "📷";
+          photoBtn.title = "Add or change this product's photo (camera or gallery)";
+          showPicture();
+        });
+      });
+      imageInner.appendChild(photoBtn);
+      showPicture();
+
+      // Same tap-to-edit cells as the full inventory table, saved through
+      // the same endpoints (no LLM involved). After a save only this cell
+      // is updated -- the inventory overlay is not opened.
+      function addEditableCell(className, text, hint, openEditor) {
+        const cell = document.createElement("td");
+        cell.className = "num editable-cell " + className;
+        cell.textContent = text();
+        cell.title = hint;
+        cell.addEventListener("click", function () {
+          if (cell.classList.contains("editing")) return;
+
+          openEditor(cell, function () {
+            cell.classList.remove("editing");
+            cell.textContent = text();
+            activeEditCleanup = null;
+          });
+        });
+        row.appendChild(cell);
+      }
+
+      addEditableCell(
+        "stock-cell",
+        function () {
+          return item.current_quantity != null ? formatQuantity(item.current_quantity) : "--";
+        },
+        "Tap to adjust stock",
+        function (cell, onSaved) {
+          openStockEditor(cell, item, onSaved);
+        }
+      );
+
+      addEditableCell(
+        "cost-cell",
+        function () {
+          return item.cost_price != null ? formatMoney(item.cost_price) : "--";
+        },
+        "Tap to change cost price (what you pay the supplier)",
+        function (cell, onSaved) {
+          openPriceEditor(cell, item, "cost_price", onSaved);
+        }
+      );
+
+      addEditableCell(
+        "sale-cell",
+        function () {
+          return item.sale_price != null ? formatMoney(item.sale_price) : "--";
+        },
+        "Tap to set sale price (what the customer pays)",
+        function (cell, onSaved) {
+          openPriceEditor(cell, item, "sale_price", onSaved);
+        }
+      );
+
+      tbody.appendChild(row);
+    });
+
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    body.appendChild(wrap);
+
+    const hint = document.createElement("div");
+    hint.className = "chat-items-hint";
+    hint.textContent = "Tap Stock, Cost or Sale to change it, or 📷 to add a photo.";
+    body.appendChild(hint);
+  }
+
+  // Like addMessage, but shows the actual attached image inline (or a
+  // file chip for non-images, e.g. a PDF) instead of just naming it --
+  // same WhatsApp-style "here's what I sent" bubble, with an optional
+  // caption line (used for the buy/sale hint label).
+  function addAttachmentMessage(role, file, dataUrl, caption) {
+    const el = document.createElement("div");
+    el.className = "msg " + role;
+
+    const body = document.createElement("div");
+    body.className = "msg-body";
+
+    if (file.type && file.type.startsWith("image/")) {
+      const img = document.createElement("img");
+      img.className = "msg-image";
+      img.src = dataUrl;
+      body.appendChild(img);
+    } else {
+      const chip = document.createElement("div");
+      chip.className = "msg-file-chip";
+      chip.textContent = "📄 " + file.name;
+      body.appendChild(chip);
+    }
+
+    if (caption) {
+      const captionEl = document.createElement("div");
+      captionEl.textContent = caption;
+      body.appendChild(captionEl);
+    }
+
+    el.appendChild(body);
+
+    const time = document.createElement("span");
+    time.className = "msg-time";
+    time.textContent = formatTime();
+    el.appendChild(time);
+
+    messagesEl.appendChild(el);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return el;
+  }
+
+  // Renders the Accept/Reject card for a proposed new item -- see
+  // responder.py's add_item interception. Nothing is written to
+  // inventory.db until the owner taps Accept here; Reject is purely
+  // a local dismiss (plus a fire-and-forget quality log), there is
+  // nothing to undo since nothing was ever saved.
+  function renderPendingNewItemCard(el, pendingItem) {
+    const body = el.querySelector(".msg-body");
+    if (!body || !pendingItem) return;
+
+    const card = document.createElement("div");
+    card.className = "pending-item-card";
+
+    const title = document.createElement("div");
+    title.className = "pending-item-title";
+    title.textContent = "New item proposed";
+    card.appendChild(title);
+
+    const fields = document.createElement("div");
+    fields.className = "pending-item-fields";
+
+    const nameField = document.createElement("div");
+    nameField.className = "field";
+    const nameStrong = document.createElement("strong");
+    nameStrong.textContent = pendingItem.name || "";
+    nameField.appendChild(nameStrong);
+    fields.appendChild(nameField);
+
+    if (pendingItem.category) {
+      const f = document.createElement("div");
+      f.className = "field";
+      f.textContent = "Category: " + pendingItem.category;
+      fields.appendChild(f);
+    }
+
+    const qtyField = document.createElement("div");
+    qtyField.className = "field";
+    qtyField.textContent =
+      "Starting qty: " + (pendingItem.initial_quantity != null ? pendingItem.initial_quantity : 0);
+    fields.appendChild(qtyField);
+
+    if (pendingItem.cost_price != null) {
+      const f = document.createElement("div");
+      f.className = "field";
+      f.textContent = "Cost price: " + formatMoney(pendingItem.cost_price);
+      fields.appendChild(f);
+    }
+
+    if (pendingItem.sale_price != null) {
+      const f = document.createElement("div");
+      f.className = "field";
+      f.textContent = "Sale price: " + formatMoney(pendingItem.sale_price);
+      fields.appendChild(f);
+    }
+
+    card.appendChild(fields);
+
+    const actions = document.createElement("div");
+    actions.className = "pending-item-actions";
+
+    const statusEl = document.createElement("div");
+    statusEl.className = "pending-item-status";
+
+    const acceptBtn = document.createElement("button");
+    acceptBtn.className = "pending-item-accept-btn";
+    acceptBtn.textContent = "Accept";
+    acceptBtn.addEventListener("click", async function () {
+      acceptBtn.disabled = true;
+      rejectBtn.disabled = true;
+
+      try {
+        await callApi("/item/confirm-add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(pendingItem),
+        });
+        actions.classList.add("hidden");
+        statusEl.textContent = "✓ Added to inventory.";
+        statusEl.classList.add("pending-item-status-success");
+      } catch (err) {
+        if (err.message !== "unauthorized") {
+          statusEl.textContent = "Couldn't save: " + err.message;
+          statusEl.classList.add("pending-item-status-error");
+          acceptBtn.disabled = false;
+          rejectBtn.disabled = false;
+        }
+      }
+    });
+
+    const rejectBtn = document.createElement("button");
+    rejectBtn.className = "pending-item-reject-btn";
+    rejectBtn.textContent = "Reject";
+    rejectBtn.addEventListener("click", function () {
+      // Fire-and-forget, same reasoning as /import/cancel's beacon --
+      // a raw fetch, not callApi(), so a 401 here never bounces the
+      // owner to the re-auth screen as a side effect of dismissing a
+      // card.
+      fetch("/item/reject-add", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ name: pendingItem.name }),
+      }).catch(function () {});
+
+      actions.classList.add("hidden");
+      statusEl.textContent = "Rejected -- not added.";
+    });
+
+    actions.appendChild(acceptBtn);
+    actions.appendChild(rejectBtn);
+    card.appendChild(actions);
+    card.appendChild(statusEl);
+
+    body.appendChild(card);
+  }
+
+  // ---- Text-to-speech: reads assistant replies aloud automatically.
+  // Fully client-side (window.speechSynthesis), no server round-trip.
+  // Muted state persists per-device via localStorage.
+
+  function isMuted() {
+    return localStorage.getItem(MUTE_KEY) === "1";
+  }
+
+  function setMuted(muted) {
+    localStorage.setItem(MUTE_KEY, muted ? "1" : "0");
+    muteBtn.textContent = muted ? "🔇" : "🔊";
+    muteBtn.classList.toggle("muted", muted);
+  }
+
+  function speak(text) {
+    if (isMuted() || !("speechSynthesis" in window) || !text) return;
+
+    // Cancel anything still being read so replies don't overlap if the
+    // owner sends messages faster than the previous reply finishes.
+    window.speechSynthesis.cancel();
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    // hi-IN rather than en-IN: replies are Hinglish (Hindi-English
+    // code-mixed), and a Hindi voice generally handles common English
+    // loanwords better than an English voice handles Hindi words --
+    // there's no dedicated "Hinglish" voice/lang tag to pick from.
+    utterance.lang = "hi-IN";
+    window.speechSynthesis.speak(utterance);
+  }
+
+  muteBtn.addEventListener("click", function () {
+    setMuted(!isMuted());
+  });
+
+  setMuted(isMuted());
+
+  // ---- Speech-to-text: tap the mic, speak, it fills the input and
+  // sends automatically once recognition finishes. Chrome on Android
+  // (the default browser) supports this via webkitSpeechRecognition;
+  // other browsers may not -- the mic button just hides itself if the
+  // API isn't available, same page works fine with typing either way.
+
+  const SpeechRecognitionApi = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognizer = null;
+  let listening = false;
+
+  if (!SpeechRecognitionApi) {
+    micBtn.style.display = "none";
+  } else {
+    recognizer = new SpeechRecognitionApi();
+    recognizer.lang = "en-IN";
+    recognizer.interimResults = false;
+    recognizer.continuous = false;
+
+    recognizer.onresult = function (event) {
+      const transcript = event.results[0][0].transcript;
+      textInput.value = transcript;
+      nextMessageIsVoice = true;
+      sendMessage();
+    };
+
+    recognizer.onerror = function (event) {
+      addMessage("error", "Voice input error: " + event.error);
+    };
+
+    recognizer.onend = function () {
+      listening = false;
+      micBtn.classList.remove("listening");
+    };
+
+    micBtn.addEventListener("click", function () {
+      if (listening) {
+        recognizer.stop();
+        return;
+      }
+
+      listening = true;
+      micBtn.classList.add("listening");
+      recognizer.start();
+    });
+  }
+
+  async function callApi(path, options) {
+    const response = await fetch(path, {
+      ...options,
+      headers: authHeaders(options && options.headers),
+    });
+
+    if (response.status === 401) {
+      // Session expired or stored token is wrong/stale -- don't keep
+      // silently failing on every message, force signing in again.
+      clearToken();
+      showSetup("Please sign in again.");
+      throw new Error("unauthorized");
+    }
+
+    if (!response.ok) {
+      throw new Error("Request failed: " + response.status);
+    }
+
+    return response.json();
+  }
+
+  // Set by the mic button just before it sends, so the server can tell
+  // spoken messages from typed ones (admin dashboard, voice vs typed).
+  let nextMessageIsVoice = false;
+
+  // Thumbs up/down under a reply. Fire-and-forget: a failed vote is not
+  // worth interrupting the owner for, so errors are swallowed.
+  function addFeedbackButtons(el, runId) {
+    const row = document.createElement("div");
+    row.className = "msg-feedback";
+
+    [["up", "👍", "Good answer"], ["down", "👎", "Wrong or unhelpful"]].forEach(function (spec) {
+      const button = document.createElement("button");
+      button.textContent = spec[1];
+      button.title = spec[2];
+      button.addEventListener("click", function () {
+        row.querySelectorAll("button").forEach(function (b) { b.classList.remove("chosen"); });
+        button.classList.add("chosen");
+        callApi("/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ run_id: runId, rating: spec[0] }),
+        }).catch(function () {});
+      });
+      row.appendChild(button);
+    });
+
+    el.appendChild(row);
+  }
+
+  async function sendMessage() {
+    const text = textInput.value.trim();
+
+    if (!text) return;
+
+    const inputMode = nextMessageIsVoice ? "voice" : "text";
+    nextMessageIsVoice = false;
+
+    textInput.value = "";
+    sendBtn.disabled = true;
+
+    addMessage("user", text);
+    const pending = addMessage("assistant pending", "...");
+
+    try {
+      const data = await callApi("/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, input_mode: inputMode }),
+      });
+
+      setMessageBody(pending, data.reply || "(no reply)");
+      pending.className = "msg assistant";
+      speak(data.reply);
+
+      if (data.run_id) addFeedbackButtons(pending, data.run_id);
+
+      if (data.items && data.items.length > 0) {
+        renderChatItemsTable(pending, data.items);
+      } else if (data.image_url) {
+        appendImageToMessage(pending, data.image_url);
+      }
+
+      if (data.pending_new_item) {
+        renderPendingNewItemCard(pending, data.pending_new_item);
+      }
+
+      if (data.ui_action && data.ui_action.type === "open_sale") {
+        openSale(data.ui_action.query || "");
+      }
+    } catch (err) {
+      pending.remove();
+
+      if (err.message !== "unauthorized") {
+        addMessage("error", "Couldn't reach the server: " + err.message);
+      }
+    } finally {
+      sendBtn.disabled = false;
+      textInput.focus();
+    }
+  }
+
+  async function clearConversation() {
+    try {
+      await callApi("/history", { method: "DELETE" });
+      messagesEl.innerHTML = "";
+    } catch (err) {
+      if (err.message !== "unauthorized") {
+        addMessage("error", "Couldn't clear history: " + err.message);
+      }
+    }
+  }
+
+  sendBtn.addEventListener("click", sendMessage);
+  clearBtn.addEventListener("click", clearConversation);
+
+  textInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") sendMessage();
+  });
+
+  tokenSave.addEventListener("click", function () {
+    const value = tokenInput.value.trim();
+
+    if (!value) {
+      setupError.textContent = "Paste the token first.";
+      return;
+    }
+
+    setToken(value);
+    enterApp();
+  });
+
+  tokenInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") tokenSave.click();
+  });
+
+  showTokenBtn.addEventListener("click", function () {
+    googleSection.classList.add("hidden");
+    tokenSection.classList.remove("hidden");
+    tokenInput.focus();
+  });
+
+  signoutBtn.addEventListener("click", signOut);
+
+  // ---- Bulk import: attach a text/CSV file, a PDF, or a photo of a
+  // handwritten note. The server (agent/import_extractor.py) reads it
+  // and extracts candidate items WITHOUT writing anything yet -- this
+  // shows the preview and only applies it once the owner confirms, so
+  // a bad OCR/handwriting read can't silently corrupt real stock
+  // counts. capture="environment" on the file input (see the HTML) is
+  // what lets a phone offer "take photo" directly, not just "choose
+  // existing file".
+
+  const ACTION_LABELS = {
+    restock: "+ Restock",
+    sale: "- Sale",
+    adjustment: "~ Adjust",
+    new_item: "* New item",
+  };
+
+  let pendingItems = [];
+
+  function fileToDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+
+      reader.onload = function () {
+        resolve(reader.result); // "data:<mime>;base64,<data>"
+      };
+
+      reader.onerror = function () {
+        reject(new Error("Couldn't read that file."));
+      };
+
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function fileToBase64(file) {
+    // The server only wants the base64 payload, not the "data:..."
+    // prefix -- strip it. Callers that also need to *display* the
+    // file (e.g. an <img> src) should read fileToDataUrl once
+    // themselves rather than this, to avoid reading the same file
+    // twice.
+    const dataUrl = await fileToDataUrl(file);
+    const commaIndex = dataUrl.indexOf(",");
+    return commaIndex >= 0 ? dataUrl.slice(commaIndex + 1) : dataUrl;
+  }
+
+  function formatImportQty(entry) {
+    if (entry.quantity == null) return "--";
+
+    if (entry.action === "adjustment") {
+      // quantity is a CHANGE here (negative = lost/damaged, positive =
+      // found extra), not a final count -- show the sign explicitly
+      // so it doesn't read like an absolute total.
+      const sign = entry.quantity > 0 ? "+" : "";
+      return `${sign}${entry.quantity}`;
+    }
+
+    return String(entry.quantity);
+  }
+
+  function renderImportItemCell(cell, entry) {
+    cell.innerHTML = "";
+    cell.textContent = entry.item || "";
+
+    if (entry.action === "adjustment" && entry.reason) {
+      const note = document.createElement("div");
+      note.className = "import-item-note";
+      note.textContent = entry.reason;
+      cell.appendChild(note);
+    }
+  }
+
+  // Only one import-row name editor open at a time, same idea as the
+  // inventory table's activeEditCleanup -- kept as a separate
+  // variable rather than sharing that one, since these are two
+  // unrelated screens/flows.
+  let activeImportEditCleanup = null;
+
+  // Lets the owner fix an extraction slip right in the review table
+  // instead of confirming a wrong name and fixing it later via chat.
+  // Confirmed real need: the model occasionally drops a leading digit
+  // reading a row whose Sr No and product-model prefix both start
+  // with the same number (e.g. "177F CRANKSHAFT" -> "77F CRANKSHAFT")
+  // -- genuinely hard to catch in code without guessing, so the
+  // owner's own QC pass (which already has to check every row against
+  // the source PDF) is the right place to correct it. Purely local
+  // state -- nothing is saved to inventory.db until Confirm, same as
+  // every other field here.
+  function openImportNameEditor(cell, entry) {
+    if (activeImportEditCleanup) activeImportEditCleanup();
+
+    cell.classList.add("editing");
+    cell.innerHTML = "";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = entry.item || "";
+    input.className = "inline-edit-input";
+
+    function cleanup() {
+      cell.classList.remove("editing");
+      renderImportItemCell(cell, entry);
+      activeImportEditCleanup = null;
+    }
+
+    const saveBtn = document.createElement("button");
+    saveBtn.className = "inline-edit-save";
+    saveBtn.textContent = "✓";
+    saveBtn.addEventListener("click", function () {
+      const value = input.value.trim();
+      if (!value) return;
+      entry.item = value;
+      cleanup();
+    });
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.className = "inline-edit-cancel";
+    cancelBtn.textContent = "✕";
+    cancelBtn.addEventListener("click", cleanup);
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "inline-edit-buttons";
+    btnRow.appendChild(saveBtn);
+    btnRow.appendChild(cancelBtn);
+
+    const wrap = document.createElement("div");
+    wrap.className = "inline-edit";
+    // Belt-and-suspenders against the cell's own click listener: a
+    // classList-based "already editing" guard alone isn't reliable
+    // here, because this save handler is synchronous -- cleanup()
+    // runs (removing the "editing" class) BEFORE this same click
+    // finishes bubbling up to the cell, so by the time the cell's
+    // guard checks classList it's already false, and the editor
+    // reopens immediately after saving. Confirmed real bug.
+    // stopPropagation on the whole editor container is the actual
+    // fix: nothing inside it ever reaches the cell's listener at all,
+    // regardless of sync/async timing.
+    wrap.addEventListener("click", function (e) {
+      e.stopPropagation();
+    });
+    wrap.appendChild(input);
+    wrap.appendChild(btnRow);
+
+    cell.appendChild(wrap);
+    activeImportEditCleanup = cleanup;
+    input.focus();
+  }
+
+  // Inputs for items the backend flagged as name_conflict (see
+  // agent/import_extractor.py's _flag_name_conflicts) -- same name,
+  // different price, almost certainly two different products the
+  // source document just described identically in text (confirmed on
+  // a real supplier PDF: two parts both called "FLYWHEEL FAN",
+  // distinguished only by a picture column extraction can't read).
+  // Each gets an editable, pre-filled suggested name instead of
+  // silently guessing or silently failing on the second one at
+  // confirm time.
+  let conflictInputs = [];
+
+  // Rows flagged by _flag_existing_matches -- the imported name exactly
+  // matches something already in the catalog, and the system
+  // deliberately doesn't guess whether that means "update this" or
+  // "actually a different product" (see the comment on
+  // _flag_existing_matches). Each entry tracks which of those two the
+  // owner picked: mode starts "pending" (blocks Confirm), becomes
+  // "restock" (pendingItems already mutated directly, nothing left to
+  // resolve) or "new" (needs a typed, distinct name via `input`).
+  let existingMatchResolutions = [];
+
+  // Maps a pendingItems index to the row it ended up in (several
+  // indices can point at the same row -- a grouped name-conflict
+  // block covers more than one), and separately to the specific
+  // element a failure note for that exact item should be appended to
+  // (the row itself for a normal/existing-match row, but that
+  // member's own column within a conflict-group row, so a failure on
+  // one member doesn't get misattributed to another). Both rebuilt
+  // on every renderImportPreview call.
+  let resultRowByIndex = {};
+  let resultTargetByIndex = {};
+
+  function updateConfirmEnabled() {
+    const conflictsResolved = conflictInputs.every(function (entry) {
+      return entry.input.value.trim().length > 0;
+    });
+
+    const existingMatchesResolved = existingMatchResolutions.every(function (entry) {
+      if (entry.mode === "restock") return true;
+      if (entry.mode === "new") {
+        const value = entry.input.value.trim();
+        return value.length > 0 && value.toLowerCase() !== entry.existingName.toLowerCase();
+      }
+      return false; // still "pending" -- owner hasn't picked yet
+    });
+
+    importConfirmBtn.disabled =
+      pendingItems.length === 0 || !conflictsResolved || !existingMatchesResolved;
+  }
+
+  function renderImportPreview(data) {
+    pendingItems = Array.isArray(data.items) ? data.items : [];
+    conflictInputs = [];
+    existingMatchResolutions = [];
+    activeImportEditCleanup = null;
+    resultRowByIndex = {};
+    resultTargetByIndex = {};
+
+    // The count is stated twice over -- once as the actual length of
+    // this array (always correct by definition) and once inside the
+    // model's own free-text summary sentence (not always correct:
+    // confirmed real case, a PDF with a gap in its own Sr No
+    // numbering -- 12, 14, 15, ... -- led the model to state the
+    // document's highest printed number as the item count instead of
+    // actually counting the rows). Never trust the model's arithmetic
+    // when the real number is sitting right there.
+    importSummary.textContent =
+      pendingItems.length + " item(s) found. " + (data.summary || "");
+    importTableBody.innerHTML = "";
+
+    if (pendingItems.length === 0) {
+      importTableBody.innerHTML =
+        "<tr><td colspan=\"6\">Nothing usable was found in that file.</td></tr>";
+      importConfirmBtn.disabled = true;
+    } else {
+      // Deliberately NOT sorted -- kept in the exact order extraction
+      // produced, which follows the source document's own order.
+      // Confirmed real complaint: a category sort here (unlike the
+      // full inventory view, where it's genuinely useful) actively
+      // hurts the owner's actual workflow -- QC'ing a 90-line catalog
+      // import means checking each row against the physical PDF,
+      // which only works if the review list reads top-to-bottom the
+      // same way the PDF does. Every row still keeps its own
+      // pendingItems index in data-item-index (not just a DOM
+      // position) since apply_import_items runs and returns results
+      // in that same original order -- result-matching and the
+      // conflict-input write-back both key off this.
+      const order = pendingItems.map(function (_entry, index) { return index; });
+
+      // Same-batch name conflicts are a different story though:
+      // confirmed real complaint -- each conflicting row was shown on
+      // its own, with no way to actually see the OTHER item it
+      // collides with without hunting for it elsewhere in a 90-row
+      // list. Grouped here into one combined block per shared name
+      // (all members side by side, same comparison idea as the
+      // existing-item-match card below), positioned at the first
+      // member's original spot -- document order is otherwise
+      // untouched, this is the one deliberate exception since these
+      // rows fundamentally need joint review anyway.
+      const conflictGroups = {};
+
+      pendingItems.forEach(function (entry, index) {
+        if (!entry.name_conflict) return;
+        const key = (entry.item || "").trim().toLowerCase();
+        (conflictGroups[key] = conflictGroups[key] || []).push(index);
+      });
+
+      const renderedConflictGroups = new Set();
+
+      order.forEach(function (index) {
+        const entry = pendingItems[index];
+
+        if (entry.name_conflict) {
+          const key = (entry.item || "").trim().toLowerCase();
+
+          if (renderedConflictGroups.has(key)) return; // part of an already-rendered group
+          renderedConflictGroups.add(key);
+
+          const memberIndices = conflictGroups[key];
+
+          const row = document.createElement("tr");
+          row.className = "conflict";
+          row.dataset.itemIndices = memberIndices.join(",");
+          memberIndices.forEach(function (i) { resultRowByIndex[i] = row; });
+
+          const cell = document.createElement("td");
+          cell.colSpan = 6;
+
+          const inner = document.createElement("div");
+          inner.className = "conflict-row-body";
+
+          const label = document.createElement("div");
+          label.className = "conflict-label";
+          label.textContent =
+            "⚠️ " + memberIndices.length + ' items share the name "' +
+            entry.item + '" -- give each a distinct name:';
+          inner.appendChild(label);
+
+          const itemsWrap = document.createElement("div");
+          itemsWrap.className = "conflict-group-items";
+
+          memberIndices.forEach(function (memberIndex) {
+            const member = pendingItems[memberIndex];
+            const col = document.createElement("div");
+            col.className = "conflict-group-item";
+
+            // Each conflicting item was matched to its own picture
+            // from the source PDF during extraction (see
+            // pdf_images.py) -- showing it here is the actual
+            // distinguishing information, better than a bare line
+            // number: the owner can look at it and immediately tell
+            // which real part this one is.
+            if (member.image_path) {
+              const imgUrl = "/product_images/" + member.image_path.split("/").pop();
+              appendAuthenticatedImage(col, imgUrl, "conflict-image");
+            }
+
+            const meta = document.createElement("div");
+            meta.className = "conflict-group-item-meta";
+            meta.innerHTML =
+              '<div class="field">' + (member.category || "--") + '</div>' +
+              '<div class="field">Qty: ' + formatImportQty(member) + '</div>' +
+              '<div class="field">Price: ' +
+              (member.unit_price != null ? formatMoney(member.unit_price) : "--") +
+              '</div>';
+            col.appendChild(meta);
+
+            const input = document.createElement("input");
+            input.type = "text";
+            input.value = member.suggested_name || member.item;
+            input.addEventListener("input", updateConfirmEnabled);
+            col.appendChild(input);
+
+            resultTargetByIndex[memberIndex] = col;
+            itemsWrap.appendChild(col);
+
+            conflictInputs.push({ index: memberIndex, input: input });
+          });
+
+          inner.appendChild(itemsWrap);
+          cell.appendChild(inner);
+          row.appendChild(cell);
+          importTableBody.appendChild(row);
+          return;
+        }
+
+        const row = document.createElement("tr");
+        row.dataset.itemIndex = String(index);
+        resultRowByIndex[index] = row;
+        resultTargetByIndex[index] = row;
+
+        if (entry.existing_item_match) {
+          row.className = "existing-match";
+
+          const cell = document.createElement("td");
+          cell.colSpan = 6;
+
+          const inner = document.createElement("div");
+          inner.className = "existing-match-body";
+
+          const existing = entry.existing_item || {};
+
+          const label = document.createElement("div");
+          label.className = "existing-match-label";
+          label.textContent =
+            '🔵 "' + entry.item + '" already exists in your inventory -- ' +
+            "is this the same product?";
+          inner.appendChild(label);
+
+          const compare = document.createElement("div");
+          compare.className = "existing-match-compare";
+
+          const existingCol = document.createElement("div");
+          existingCol.className = "existing-match-col";
+          existingCol.innerHTML =
+            '<div class="existing-match-col-title">Existing item</div>' +
+            '<div class="field">' + (existing.category || "--") + '</div>' +
+            '<div class="field">Stock: ' + formatQuantity(existing.current_quantity) + '</div>' +
+            '<div class="field">Price: ' + (existing.cost_price != null ? formatMoney(existing.cost_price) : "--") + '</div>';
+          if (existing.image_path) {
+            const imgUrl = "/product_images/" + existing.image_path.split("/").pop();
+            appendAuthenticatedImage(existingCol, imgUrl, "");
+          }
+          compare.appendChild(existingCol);
+
+          const newCol = document.createElement("div");
+          newCol.className = "existing-match-col";
+          newCol.innerHTML =
+            '<div class="existing-match-col-title">This import row</div>' +
+            '<div class="field">' + (entry.category || "--") + '</div>' +
+            '<div class="field">Qty: ' + formatImportQty(entry) + '</div>' +
+            '<div class="field">Price: ' + (entry.unit_price != null ? formatMoney(entry.unit_price) : "--") + '</div>';
+          if (entry.image_path) {
+            const imgUrl = "/product_images/" + entry.image_path.split("/").pop();
+            appendAuthenticatedImage(newCol, imgUrl, "");
+          }
+          compare.appendChild(newCol);
+
+          inner.appendChild(compare);
+
+          const actions = document.createElement("div");
+          actions.className = "existing-match-actions";
+
+          const resolution = { index: index, mode: "pending", input: null, existingName: existing.name || entry.item };
+          existingMatchResolutions.push(resolution);
+
+          const nameInput = document.createElement("input");
+          nameInput.type = "text";
+          nameInput.className = "existing-match-name-input hidden";
+          nameInput.value = entry.item;
+          nameInput.addEventListener("input", updateConfirmEnabled);
+
+          const resolvedNote = document.createElement("div");
+          resolvedNote.className = "existing-match-resolved hidden";
+
+          const restockBtn = document.createElement("button");
+          restockBtn.className = "existing-match-restock-btn";
+          restockBtn.textContent = "Update existing item";
+          restockBtn.addEventListener("click", function () {
+            pendingItems[index].action = "restock";
+            pendingItems[index].item = existing.name;
+            resolution.mode = "restock";
+            actions.classList.add("hidden");
+            nameInput.classList.add("hidden");
+            resolvedNote.classList.remove("hidden");
+            resolvedNote.textContent =
+              "✓ Will restock \"" + existing.name + "\" by " + formatImportQty(entry) +
+              (entry.unit_price != null ? " @ " + formatMoney(entry.unit_price) : "");
+            updateConfirmEnabled();
+          });
+
+          const newBtn = document.createElement("button");
+          newBtn.className = "existing-match-new-btn";
+          newBtn.textContent = "Keep as new item";
+          newBtn.addEventListener("click", function () {
+            resolution.mode = "new";
+            resolution.input = nameInput;
+            actions.classList.add("hidden");
+            nameInput.classList.remove("hidden");
+            nameInput.focus();
+            updateConfirmEnabled();
+          });
+
+          actions.appendChild(restockBtn);
+          actions.appendChild(newBtn);
+          inner.appendChild(actions);
+          inner.appendChild(nameInput);
+          inner.appendChild(resolvedNote);
+
+          cell.appendChild(inner);
+          row.appendChild(cell);
+        } else {
+          const categoryCell = document.createElement("td");
+          categoryCell.textContent = entry.category || "--";
+          row.appendChild(categoryCell);
+
+          const itemCell = document.createElement("td");
+          itemCell.className = "editable-cell";
+          itemCell.title = "Tap to correct this name";
+          renderImportItemCell(itemCell, entry);
+          itemCell.addEventListener("click", function () {
+            if (itemCell.classList.contains("editing")) return;
+            openImportNameEditor(itemCell, entry);
+          });
+          row.appendChild(itemCell);
+
+          const imageCell = document.createElement("td");
+          row.appendChild(imageCell);
+          if (entry.image_path) {
+            const imgUrl = "/product_images/" + entry.image_path.split("/").pop();
+            appendAuthenticatedImage(imageCell, imgUrl, "inventory-row-image");
+          }
+
+          const qtyCell = document.createElement("td");
+          qtyCell.className = "num";
+          qtyCell.textContent = formatImportQty(entry);
+          row.appendChild(qtyCell);
+
+          const priceCell = document.createElement("td");
+          priceCell.className = "num";
+          priceCell.textContent = entry.unit_price != null ? formatMoney(entry.unit_price) : "--";
+          row.appendChild(priceCell);
+
+          const actionCell = document.createElement("td");
+          actionCell.textContent = ACTION_LABELS[entry.action] || entry.action;
+          row.appendChild(actionCell);
+        }
+
+        importTableBody.appendChild(row);
+      });
+    }
+
+    importConfirmBtn.textContent = "Confirm & Save";
+    importCancelBtn.textContent = "Cancel";
+    importCancelBtn.classList.remove("hidden");
+    updateConfirmEnabled();
+    importOverlay.classList.remove("hidden");
+  }
+
+  function closeImportOverlay() {
+    importOverlay.classList.add("hidden");
+    pendingItems = [];
+    fileInput.value = "";
+  }
+
+  function renderImportResults(results) {
+    results.forEach(function (result, index) {
+      const row = resultRowByIndex[index];
+
+      if (!row) return;
+
+      row.classList.add(result.success ? "result-success" : "result-failed");
+
+      if (!result.success && result.error) {
+        const note = document.createElement("div");
+        note.className = "result-note";
+        note.textContent = "FAILED: " + result.error;
+        // Normal/existing-match row -> the row itself (its last
+        // cell). Conflict-group row -> that specific member's own
+        // column, so a failure on one member doesn't read as if it
+        // were about all of them.
+        const target = resultTargetByIndex[index] || row;
+        target.appendChild(note);
+      }
+    });
+
+    const successCount = results.filter(function (r) { return r.success; }).length;
+
+    importSummary.textContent =
+      `Saved ${successCount} of ${results.length} item(s).`;
+
+    importConfirmBtn.textContent = "Close";
+    importConfirmBtn.disabled = false;
+    importCancelBtn.classList.add("hidden");
+
+    // Also drop a one-line record into the main chat log, consistent
+    // with how a normal chat-based sale/restock gets confirmed.
+    addMessage(
+      "assistant",
+      `Bulk import: saved ${successCount} of ${results.length} item(s).`
+    );
+  }
+
+  let pendingHint = null; // "buy" | "sale" | null (null = let the model decide)
+
+  function openHintChooser() {
+    hintOverlay.classList.remove("hidden");
+  }
+
+  function closeHintChooser() {
+    hintOverlay.classList.add("hidden");
+  }
+
+  function chooseHintAndPickFile(hint) {
+    pendingHint = hint;
+    closeHintChooser();
+    fileInput.click();
+  }
+
+  attachBtn.addEventListener("click", openHintChooser);
+  hintCancelBtn.addEventListener("click", closeHintChooser);
+  hintBuyBtn.addEventListener("click", function () { chooseHintAndPickFile("buy"); });
+  hintSaleBtn.addEventListener("click", function () { chooseHintAndPickFile("sale"); });
+  hintCatalogBtn.addEventListener("click", function () { chooseHintAndPickFile("catalog"); });
+  hintAutoBtn.addEventListener("click", function () { chooseHintAndPickFile(null); });
+
+  fileInput.addEventListener("change", async function () {
+    const file = fileInput.files[0];
+
+    if (!file) return;
+
+    const hintLabel =
+      pendingHint === "buy" ? "Marked as purchase" :
+      pendingHint === "sale" ? "Marked as sale" :
+      pendingHint === "catalog" ? "Marked as supplier catalog" : "";
+
+    let dataUrl = null;
+
+    try {
+      dataUrl = await fileToDataUrl(file); // read once, reused below
+      addAttachmentMessage("user", file, dataUrl, hintLabel);
+    } catch (err) {
+      // Couldn't even read the file locally -- fall back to a plain
+      // text note so the attempt is still visible in the log.
+      addMessage("user", `[attached: ${file.name}]`);
+    }
+
+    const pending = addMessage("assistant pending", "Reading file...");
+
+    try {
+      const commaIndex = dataUrl ? dataUrl.indexOf(",") : -1;
+      const contentBase64 =
+        commaIndex >= 0 ? dataUrl.slice(commaIndex + 1) : await fileToBase64(file);
+
+      const data = await callApi("/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: file.name,
+          mime_type: file.type,
+          content_base64: contentBase64,
+          hint: pendingHint,
+        }),
+      });
+
+      pending.remove();
+      renderImportPreview(data);
+    } catch (err) {
+      pending.remove();
+
+      if (err.message !== "unauthorized") {
+        addMessage("error", "Couldn't read that file: " + err.message);
+      }
+    } finally {
+      pendingHint = null;
+    }
+  });
+
+  importCancelBtn.addEventListener("click", function () {
+    // Fire-and-forget: tells the backend this extraction was rejected
+    // rather than saved (see agent/monitoring.py) -- purely a server-
+    // side quality signal. Deliberately a raw fetch, not callApi(): on
+    // a 401 callApi() would bounce the owner to the re-auth screen,
+    // which is a real UI side effect this silent background beacon
+    // should never cause. Never blocks the actual cancel either way.
+    fetch("/import/cancel", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ item_count: pendingItems.length }),
+    }).catch(function () {});
+
+    closeImportOverlay();
+  });
+
+  importConfirmBtn.addEventListener("click", async function () {
+    // Second click, after results are already shown, just closes it.
+    if (importConfirmBtn.textContent === "Close") {
+      closeImportOverlay();
+      return;
+    }
+
+    // Write each resolved conflict name back into the actual item
+    // before sending -- updateConfirmEnabled() already guarantees
+    // every one has something non-empty typed in by this point.
+    conflictInputs.forEach(function (entry) {
+      pendingItems[entry.index].item = entry.input.value.trim();
+      delete pendingItems[entry.index].name_conflict;
+    });
+
+    existingMatchResolutions.forEach(function (entry) {
+      // mode === "restock": pendingItems[entry.index] was already
+      // mutated (action + item name) the moment that button was
+      // clicked -- nothing left to do here but clean up the flags.
+      if (entry.mode === "new") {
+        pendingItems[entry.index].item = entry.input.value.trim();
+      }
+      delete pendingItems[entry.index].existing_item_match;
+      delete pendingItems[entry.index].existing_item;
+    });
+
+    importConfirmBtn.disabled = true;
+    importCancelBtn.disabled = true;
+
+    try {
+      const data = await callApi("/import/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: pendingItems }),
+      });
+
+      renderImportResults(data.results || []);
+    } catch (err) {
+      if (err.message !== "unauthorized") {
+        addMessage("error", "Couldn't save the import: " + err.message);
+      }
+    } finally {
+      importCancelBtn.disabled = false;
+    }
+  });
+
+  // ---- Inventory table view: GET /inventory bypasses the LLM
+  // entirely (see agent_server.py / agent/inventory_db.py's
+  // inventory_overview()) -- a real table + totals, always exact,
+  // always fast, instead of hoping a chat reply formats a long list
+  // readably.
+
+  function formatMoney(value) {
+    if (value == null) return "--";
+    return "Rs " + value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+  }
+
+  function formatQuantity(value) {
+    // Quantities are REAL in the DB (supports fractional units like
+    // kg/litre) but almost always whole numbers in practice -- don't
+    // show "10.0" when "10" reads cleaner.
+    return Number.isInteger(value) ? String(value) : value.toFixed(2);
+  }
+
+  // Raw data from the last fetch, plus the owner's current filter/sort
+  // choices -- kept separately from the DOM so filtering/sorting is a
+  // pure client-side re-render (no server round-trip, same "always
+  // fast" reasoning as everything else here) and a save only needs to
+  // refetch, not re-derive these.
+  let inventoryItems = [];
+  let inventorySummary = {};
+  let inventorySort = { key: "category", dir: "asc" };
+  let inventoryFilterText = "";
+
+  // Only one cell can be mid-edit at a time -- opening a new editor
+  // calls this to put any previously-open one back to plain text
+  // first, rather than leaving two editors open at once.
+  let activeEditCleanup = null;
+
+  const inventoryFilterInput = document.getElementById("inventory-filter-input");
+
+  function filteredSortedInventoryItems() {
+    const text = inventoryFilterText.trim().toLowerCase();
+    let items = inventoryItems;
+
+    // Same "match either direction" idea as the chat's search_items,
+    // just applied client-side here since the full list is already
+    // in hand -- matches category OR item name.
+    if (text) {
+      items = items.filter(function (item) {
+        return (
+          (item.name || "").toLowerCase().includes(text) ||
+          (item.category || "").toLowerCase().includes(text)
+        );
+      });
+    }
+
+    const key = inventorySort.key;
+    const dir = inventorySort.dir === "asc" ? 1 : -1;
+
+    return items.slice().sort(function (a, b) {
+      let av = a[key];
+      let bv = b[key];
+
+      if (typeof av !== "number" && typeof bv !== "number") {
+        av = (av || "").toString().toLowerCase();
+        bv = (bv || "").toString().toLowerCase();
+        if (av < bv) return -1 * dir;
+        if (av > bv) return 1 * dir;
+        return 0;
+      }
+
+      return ((av ?? 0) - (bv ?? 0)) * dir;
+    });
+  }
+
+  function updateSortIndicators() {
+    document.querySelectorAll("#inventory-table th[data-sort-key]").forEach(function (th) {
+      const indicator = th.querySelector(".sort-indicator");
+      if (!indicator) return;
+      indicator.textContent =
+        th.dataset.sortKey === inventorySort.key
+          ? (inventorySort.dir === "asc" ? "▲" : "▼")
+          : "";
+    });
+  }
+
+  document.querySelectorAll("#inventory-table th[data-sort-key]").forEach(function (th) {
+    th.addEventListener("click", function () {
+      const key = th.dataset.sortKey;
+
+      if (inventorySort.key === key) {
+        inventorySort.dir = inventorySort.dir === "asc" ? "desc" : "asc";
+      } else {
+        inventorySort.key = key;
+        inventorySort.dir = "asc";
+      }
+
+      renderInventoryTable();
+    });
+  });
+
+  inventoryFilterInput.addEventListener("input", function () {
+    inventoryFilterText = inventoryFilterInput.value;
+    renderInventoryTable();
+  });
+
+  async function openInventoryView() {
+    inventoryTableBody.innerHTML = "<tr><td colspan=\"6\">Loading...</td></tr>";
+    inventoryOverlay.classList.remove("hidden");
+
+    try {
+      const data = await callApi("/inventory", { method: "GET" });
+      inventoryItems = data.items || [];
+      inventorySummary = data.summary || {};
+      renderInventoryTable();
+    } catch (err) {
+      if (err.message !== "unauthorized") {
+        inventoryTableBody.innerHTML =
+          "<tr><td colspan=\"6\">Couldn't load inventory: " +
+          err.message + "</td></tr>";
+      }
+    }
+  }
+
+  function renderInventoryTable() {
+    activeEditCleanup = null; // whatever it pointed at is gone, about to be replaced
+
+    const items = filteredSortedInventoryItems();
+
+    inventoryTableBody.innerHTML = "";
+
+    if (items.length === 0) {
+      inventoryTableBody.innerHTML =
+        "<tr><td colspan=\"6\">" +
+        (inventoryItems.length === 0
+          ? "No items in the catalog yet."
+          : "No items match that filter.") +
+        "</td></tr>";
+    } else {
+      items.forEach(function (item) {
+        inventoryTableBody.appendChild(buildInventoryRow(item));
+      });
+    }
+
+    document.getElementById("stat-total-items").textContent = inventorySummary.total_items ?? "--";
+    document.getElementById("stat-total-units").textContent =
+      inventorySummary.total_units != null ? formatQuantity(inventorySummary.total_units) : "--";
+    document.getElementById("stat-low-stock").textContent = inventorySummary.low_stock_count ?? "--";
+    document.getElementById("stat-total-value").textContent = formatMoney(inventorySummary.total_value);
+
+    updateSortIndicators();
+  }
+
+  // Two shared hidden file inputs for every row's photo button. A plain
+  // image input is left to the OS, and many phones then offer only the
+  // photo library; `capture` is what opens the camera straight away. So the
+  // button shows a small menu and each choice uses its own input.
+  const galleryInput = document.createElement("input");
+  galleryInput.type = "file";
+  galleryInput.accept = "image/*";
+  galleryInput.className = "hidden";
+  document.body.appendChild(galleryInput);
+
+  const cameraInput = document.createElement("input");
+  cameraInput.type = "file";
+  cameraInput.accept = "image/*";
+  cameraInput.setAttribute("capture", "environment");
+  cameraInput.className = "hidden";
+  document.body.appendChild(cameraInput);
+
+  let photoMenu = null;
+
+  function closePhotoMenu() {
+    if (photoMenu) {
+      photoMenu.remove();
+      photoMenu = null;
+    }
+  }
+
+  // `onUploaded(imagePath)` decides what to refresh after a successful
+  // upload; the default is the full inventory table, the chat table passes
+  // its own so only that row's picture changes.
+  function showPhotoMenu(item, button, onUploaded) {
+    const alreadyOpenHere = photoMenu && photoMenu.dataset.item === item.name;
+    closePhotoMenu();
+    if (alreadyOpenHere) return;
+
+    photoMenu = document.createElement("div");
+    photoMenu.className = "photo-menu";
+    photoMenu.dataset.item = item.name;
+
+    [
+      ["📷 Take photo", cameraInput],
+      ["🖼️ Choose from gallery", galleryInput],
+    ].forEach(function (choice) {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.textContent = choice[0];
+      option.addEventListener("click", function () {
+        closePhotoMenu();
+        pickPhotoFor(item, button, choice[1], onUploaded);
+      });
+      photoMenu.appendChild(option);
+    });
+
+    document.body.appendChild(photoMenu);
+
+    // Fixed-position under the button, kept inside the viewport.
+    const rect = button.getBoundingClientRect();
+    const width = photoMenu.offsetWidth;
+    photoMenu.style.top = Math.min(rect.bottom + 4, window.innerHeight - photoMenu.offsetHeight - 8) + "px";
+    photoMenu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + "px";
+  }
+
+  document.addEventListener("click", function (event) {
+    if (photoMenu && !photoMenu.contains(event.target) && !event.target.closest(".photo-btn")) {
+      closePhotoMenu();
+    }
+  });
+  window.addEventListener("scroll", closePhotoMenu, true);
+
+  // Phone photos are 3-12 MB; a catalog thumbnail doesn't need that.
+  // Redraws onto a canvas capped at 1280px on the long side and re-encodes
+  // as JPEG, which also bakes in the EXIF rotation and turns HEIC/other
+  // phone formats into something the server accepts. Returns base64 only.
+  async function resizeImageToBase64(file) {
+    const MAX_SIDE = 1280;
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    if (bitmap.close) bitmap.close();
+
+    const blob = await new Promise(function (resolve) {
+      canvas.toBlob(resolve, "image/jpeg", 0.85);
+    });
+    if (!blob) throw new Error("Couldn't read that photo.");
+
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onload = function () {
+        resolve(String(reader.result).split(",")[1]);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function pickPhotoFor(item, button, input, onUploaded) {
+    input.value = "";
+    input.onchange = async function () {
+      const file = input.files && input.files[0];
+      if (!file) return;
+
+      const originalTitle = button.title;
+      button.disabled = true;
+      button.textContent = "…";
+      button.title = "Uploading...";
+
+      try {
+        const content = await resizeImageToBase64(file);
+        const data = await callApi("/item/photo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ item: item.name, content_base64: content }),
+        });
+
+        if (onUploaded) {
+          onUploaded(data.output.image_path);
+        } else {
+          // Patch just this item and re-render rather than refetching, so
+          // the table keeps its scroll position and filter.
+          item.image_path = data.output.image_path;
+          renderInventoryTable();
+        }
+      } catch (err) {
+        button.disabled = false;
+        button.textContent = "⚠️";
+        button.title = "Upload failed (" + (err.message || originalTitle) + ") - tap to retry";
+      }
+    };
+    input.click();
+  }
+
+  function buildInventoryRow(item) {
+    const row = document.createElement("tr");
+    const isLow =
+      item.reorder_threshold != null && item.current_quantity <= item.reorder_threshold;
+
+    if (isLow) row.classList.add("low-stock");
+
+    const categoryCell = document.createElement("td");
+    categoryCell.textContent = item.category || "--";
+    row.appendChild(categoryCell);
+
+    const nameCell = document.createElement("td");
+    nameCell.className = "item-name-cell";
+    nameCell.textContent = item.name + (isLow ? " ⚠️" : "");
+    row.appendChild(nameCell);
+
+    const imageCell = document.createElement("td");
+    row.appendChild(imageCell);
+
+    const imageInner = document.createElement("div");
+    imageInner.className = "image-cell-inner";
+    imageCell.appendChild(imageInner);
+
+    if (item.image_path) {
+      const imgUrl = "/product_images/" + item.image_path.split("/").pop();
+      appendAuthenticatedImage(imageInner, imgUrl, "inventory-row-image");
+    }
+
+    const photoBtn = document.createElement("button");
+    photoBtn.className = "photo-btn";
+    // Icon only: a text label here widens the Image column enough to push
+    // Stock/Price off a phone-width screen.
+    photoBtn.textContent = "📷";
+    photoBtn.title = item.image_path
+      ? "Change this product's photo (camera or gallery)"
+      : "Add a photo of this product (camera or gallery)";
+    photoBtn.setAttribute("aria-label", photoBtn.title);
+    photoBtn.addEventListener("click", function () {
+      showPhotoMenu(item, photoBtn);
+    });
+    imageInner.appendChild(photoBtn);
+
+    const stockCell = document.createElement("td");
+    stockCell.className = "num editable-cell";
+    stockCell.textContent = formatQuantity(item.current_quantity);
+    stockCell.title = "Tap to adjust stock";
+    stockCell.addEventListener("click", function () {
+      // Without this guard, clicking anything INSIDE the already-open
+      // editor (the Save button, even just focusing an input) bubbles
+      // up to this same listener and re-triggers openStockEditor,
+      // silently tearing down and rebuilding the editor (fresh inputs,
+      // fresh errorEl) out from under the click that's still being
+      // handled -- confirmed real bug: Save appeared to do nothing,
+      // because by the time its handler resumed after its own await,
+      // the errorEl it was about to update had already been replaced.
+      if (stockCell.classList.contains("editing")) return;
+      openStockEditor(stockCell, item);
+    });
+    row.appendChild(stockCell);
+
+    const priceCell = document.createElement("td");
+    priceCell.className = "num editable-cell";
+    priceCell.textContent = item.cost_price != null ? formatMoney(item.cost_price) : "--";
+    priceCell.title = "Tap to change cost price (what you pay the supplier)";
+    priceCell.addEventListener("click", function () {
+      if (priceCell.classList.contains("editing")) return;
+      openPriceEditor(priceCell, item, "cost_price");
+    });
+    row.appendChild(priceCell);
+
+    const salePriceCell = document.createElement("td");
+    salePriceCell.className = "num editable-cell";
+    salePriceCell.textContent = item.sale_price != null ? formatMoney(item.sale_price) : "--";
+    salePriceCell.title = "Tap to set sale price (what the customer pays)";
+    salePriceCell.addEventListener("click", function () {
+      if (salePriceCell.classList.contains("editing")) return;
+      openPriceEditor(salePriceCell, item, "sale_price");
+    });
+    row.appendChild(salePriceCell);
+
+    return row;
+  }
+
+  // Builds the Save/Cancel pair + wiring shared by both inline
+  // editors below -- the only difference between editing stock and
+  // editing price is which input(s) are shown and which endpoint/
+  // payload gets sent, everything about opening/closing/error-
+  // handling is identical.
+  // `onSaved` runs after a successful save instead of reopening the full
+  // inventory view (the chat table passes its own, to update just one cell).
+  function buildInlineEditButtons(cell, originalText, onSave, onSaved) {
+    const errorEl = document.createElement("div");
+    errorEl.className = "inline-edit-error hidden";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.className = "inline-edit-save";
+    saveBtn.textContent = "✓";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.className = "inline-edit-cancel";
+    cancelBtn.textContent = "✕";
+
+    function cleanup() {
+      cell.classList.remove("editing");
+      cell.innerHTML = "";
+      cell.textContent = originalText;
+      activeEditCleanup = null;
+    }
+
+    cancelBtn.addEventListener("click", cleanup);
+
+    saveBtn.addEventListener("click", async function () {
+      const error = await onSave();
+
+      if (error) {
+        errorEl.textContent = error;
+        errorEl.classList.remove("hidden");
+        return;
+      }
+
+      // Refetch rather than patch the row locally -- this is a small
+      // catalog and a save is a rare, deliberate action, so the
+      // simplicity of always ending up with exactly-correct totals,
+      // low-stock flags, etc. is worth more than avoiding one extra
+      // GET /inventory.
+      if (onSaved) {
+        onSaved();
+      } else {
+        await openInventoryView();
+      }
+    });
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "inline-edit-buttons";
+    btnRow.appendChild(saveBtn);
+    btnRow.appendChild(cancelBtn);
+
+    return { btnRow: btnRow, errorEl: errorEl, saveBtn: saveBtn, cancelBtn: cancelBtn, cleanup: cleanup };
+  }
+
+  function openStockEditor(cell, item, onSaved) {
+    if (activeEditCleanup) activeEditCleanup();
+
+    const originalText = cell.textContent;
+    cell.classList.add("editing");
+    cell.innerHTML = "";
+
+    const wrap = document.createElement("div");
+    wrap.className = "inline-edit";
+    // See the comment in openImportNameEditor -- stopPropagation here
+    // is the robust fix, not just the classList guard on the cell's
+    // own listener (which only works by accident of this save
+    // handler being async).
+    wrap.addEventListener("click", function (e) {
+      e.stopPropagation();
+    });
+
+    const qtyInput = document.createElement("input");
+    qtyInput.type = "number";
+    qtyInput.step = "any";
+    qtyInput.value = item.current_quantity;
+    qtyInput.className = "inline-edit-input";
+
+    const reasonInput = document.createElement("input");
+    reasonInput.type = "text";
+    reasonInput.placeholder = "Reason (required)";
+    reasonInput.className = "inline-edit-input";
+
+    const controls = buildInlineEditButtons(cell, originalText, async function () {
+      const newQuantity = parseFloat(qtyInput.value);
+      const reason = reasonInput.value.trim();
+
+      if (Number.isNaN(newQuantity)) return "Enter a valid number.";
+      if (!reason) return "Reason is required -- this is the audit-trail tool for a correction.";
+
+      controls.saveBtn.disabled = true;
+      controls.cancelBtn.disabled = true;
+
+      try {
+        await callApi("/inventory/adjust-stock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ item: item.name, new_quantity: newQuantity, reason: reason }),
+        });
+        item.current_quantity = newQuantity;
+        return null;
+      } catch (err) {
+        controls.saveBtn.disabled = false;
+        controls.cancelBtn.disabled = false;
+        return err.message === "unauthorized" ? null : (err.message || "Failed to save.");
+      }
+    }, onSaved);
+
+    wrap.appendChild(qtyInput);
+    wrap.appendChild(reasonInput);
+    wrap.appendChild(controls.btnRow);
+    wrap.appendChild(controls.errorEl);
+
+    cell.appendChild(wrap);
+    activeEditCleanup = controls.cleanup;
+    qtyInput.focus();
+  }
+
+  // `field` is "cost_price" (what the shop pays; what imports record) or
+  // "sale_price" (what a customer pays; entered per product here).
+  function openPriceEditor(cell, item, field, onSaved) {
+    if (activeEditCleanup) activeEditCleanup();
+
+    const originalText = cell.textContent;
+    cell.classList.add("editing");
+    cell.innerHTML = "";
+
+    const wrap = document.createElement("div");
+    wrap.className = "inline-edit";
+    wrap.addEventListener("click", function (e) {
+      e.stopPropagation();
+    });
+
+    const priceInput = document.createElement("input");
+    priceInput.type = "number";
+    priceInput.step = "any";
+    priceInput.placeholder = field === "sale_price" ? "Sale price" : "Cost price";
+    priceInput.value = item[field] != null ? item[field] : "";
+    priceInput.className = "inline-edit-input";
+
+    const controls = buildInlineEditButtons(cell, originalText, async function () {
+      const newPrice = parseFloat(priceInput.value);
+
+      if (Number.isNaN(newPrice)) return "Enter a valid price.";
+
+      controls.saveBtn.disabled = true;
+      controls.cancelBtn.disabled = true;
+
+      try {
+        await callApi("/inventory/set-price", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ item: item.name, [field]: newPrice }),
+        });
+        item[field] = newPrice;
+        return null;
+      } catch (err) {
+        controls.saveBtn.disabled = false;
+        controls.cancelBtn.disabled = false;
+        return err.message === "unauthorized" ? null : (err.message || "Failed to save.");
+      }
+    }, onSaved);
+
+    wrap.appendChild(priceInput);
+    wrap.appendChild(controls.btnRow);
+    wrap.appendChild(controls.errorEl);
+
+    cell.appendChild(wrap);
+    activeEditCleanup = controls.cleanup;
+    priceInput.focus();
+  }
+
+  // ---- Business, guided sale and bills ---------------------------------
+  //
+  // Who the signed-in person works for comes from the server (/business/me);
+  // nothing here ever sends a business id. The guided sale is built entirely
+  // in the browser (the lines, quantities, prices, discounts) and only
+  // becomes a bill, a ledger entry and a stock reduction when the person
+  // presses Done: POST /sale/finalize, one atomic step on the server, which
+  // re-checks everything. The chat model can only OPEN this panel.
+
+  const gateEl = document.getElementById("gate");
+  const saleOverlay = document.getElementById("sale-overlay");
+  const saleBody = document.getElementById("sale-body");
+  const saleFoot = document.getElementById("sale-foot");
+  const saleTitle = document.getElementById("sale-title");
+  const bizOverlay = document.getElementById("biz-overlay");
+  const bizBody = document.getElementById("biz-body");
+  const bizTabs = document.getElementById("biz-tabs");
+  const bizTitle = document.getElementById("biz-title");
+  const appTitle = document.getElementById("app-title");
+
+  let currentBusiness = null;
+
+  // Small DOM builder: text always goes in as text (never as HTML).
+  function mk(tag, props) {
+    const node = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (key) {
+      const value = props[key];
+      if (value === null || value === undefined || value === false) return;
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = value;
+      else if (key === "value") node.value = value;
+      else if (key.indexOf("on") === 0) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? "" : value);
+    });
+    Array.prototype.slice.call(arguments, 2).flat(Infinity).forEach(function (kid) {
+      if (kid === null || kid === undefined || kid === false) return;
+      node.appendChild(typeof kid === "string" ? document.createTextNode(kid) : kid);
+    });
+    return node;
+  }
+
+  function rupees(paise) {
+    return "₹" + (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function num(value) {
+    const n = parseFloat(value);
+    return isFinite(n) ? n : NaN;
+  }
+
+  async function apiJson(path, method, body) {
+    const response = await fetch(path, {
+      method: method,
+      headers: authHeaders(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    if (response.status === 401) {
+      clearToken();
+      showSetup("Please sign in again.");
+      throw new Error("unauthorized");
+    }
+
+    let data = {};
+    try { data = await response.json(); } catch (e) { /* empty body */ }
+
+    if (!response.ok) {
+      const err = new Error(data.error || ("Request failed: " + response.status));
+      err.status = response.status;
+      err.data = data;
+      throw err;
+    }
+
+    return data;
+  }
+
+  // Opens a bill page / PDF. With a Google session the cookie is enough, so a
+  // plain new tab works; with the shared access token (which a browser can't
+  // attach to a link) the file is fetched with the header and shown as a blob.
+  async function openBill(path, filename) {
+    if (!getToken()) {
+      window.open(path, "_blank", "noopener");
+      return;
+    }
+
+    const response = await fetch(path, { headers: authHeaders() });
+    if (!response.ok) throw new Error("Couldn't open the bill.");
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = mk("a", { href: url, target: "_blank", rel: "noopener" });
+    if (filename) link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+
+  // ---- Entering the app: business, registration or "waiting" -----------
+
+  async function enterApp() {
+    let me = null;
+
+    try {
+      me = await callApi("/business/me");
+    } catch (err) {
+      if (err.message === "unauthorized") return;
+    }
+
+    const biz = me && me.business;
+
+    if (biz && biz.status === "active") {
+      setBusiness(biz);
+      gateEl.classList.add("hidden");
+      document.querySelector(".header-actions").classList.remove("gate-mode");
+      showChat();
+      return;
+    }
+
+    showGate(me);
+  }
+
+  function setBusiness(biz) {
+    currentBusiness = biz;
+    appTitle.textContent = biz && biz.name ? biz.name : "Shop Inventory";
+    document.title = (biz && biz.name ? biz.name + " - " : "") + "Shop Inventory Assistant";
+  }
+
+  function showGate(me) {
+    setupEl.classList.add("hidden");
+    chatEl.classList.add("hidden");
+    signoutBtn.classList.remove("hidden");
+    document.querySelector(".header-actions").classList.add("gate-mode");
+    gateEl.classList.remove("hidden");
+    gateEl.innerHTML = "";
+
+    const biz = me && me.business;
+
+    if (biz) {
+      const messages = {
+        pending: "Your registration is waiting for approval. You can use the app as soon as the system admin approves it.",
+        rejected: "This registration was not approved. Contact the system admin if you think that's a mistake.",
+        suspended: "This business is suspended. Contact the system admin.",
+      };
+
+      gateEl.appendChild(mk("h2", { text: biz.name }));
+      gateEl.appendChild(mk("p", { text: messages[biz.status] || "This business can't be used right now." }));
+      gateEl.appendChild(mk("div", { class: "actions" },
+        mk("button", { class: "btn primary", type: "button", text: "Check again", onclick: enterApp })));
+      return;
+    }
+
+    if (me && me.can_register) {
+      renderRegisterForm(me.email);
+      return;
+    }
+
+    gateEl.appendChild(mk("h2", { text: "No business linked to this account" }));
+    gateEl.appendChild(mk("p", { text: "Ask the admin of your business to add " + ((me && me.email) || "your email") + " to their team, then sign in again." }));
+  }
+
+  function renderRegisterForm(email) {
+    const fields = {};
+    const errorEl = mk("div", { class: "sale-error" });
+
+    function field(key, label, opts) {
+      opts = opts || {};
+      fields[key] = mk("input", { type: opts.type || "text", autocomplete: opts.autocomplete || "off", maxlength: opts.max || 120, value: opts.value || "" });
+      return mk("div", { class: "field" }, mk("label", { text: label }), fields[key]);
+    }
+
+    gateEl.appendChild(mk("h2", { text: "Register your business" }));
+    gateEl.appendChild(mk("p", { text: "These details are printed on every bill you make. A system admin approves new businesses before they can be used. You will be the business admin and can add your team afterwards." }));
+    gateEl.appendChild(field("name", "Business name"));
+    gateEl.appendChild(field("street", "Street address", { max: 160 }));
+    gateEl.appendChild(field("city", "City", { max: 80 }));
+    gateEl.appendChild(mk("div", { class: "field-row" },
+      field("state", "State", { max: 80 }), field("postal_code", "PIN / postal code", { max: 12 })));
+    gateEl.appendChild(field("phone", "Phone", { type: "tel", max: 20, autocomplete: "tel" }));
+    gateEl.appendChild(field("email", "Business email", { type: "email", max: 254, value: email || "" }));
+    gateEl.appendChild(field("gstin", "GSTIN (optional)", { max: 20, autocomplete: "off" }));
+    gateEl.appendChild(field("pan", "PAN (optional)", { max: 12, autocomplete: "off" }));
+    gateEl.appendChild(errorEl);
+
+    const submit = mk("button", { class: "btn primary", type: "button", text: "Submit for approval" });
+    submit.addEventListener("click", async function () {
+      errorEl.textContent = "";
+      const payload = {};
+      Object.keys(fields).forEach(function (key) { payload[key] = fields[key].value; });
+      submit.disabled = true;
+
+      try {
+        await apiJson("/business/register", "POST", payload);
+        enterApp();
+      } catch (err) {
+        if (err.message !== "unauthorized") errorEl.textContent = err.message;
+        submit.disabled = false;
+      }
+    });
+
+    gateEl.appendChild(mk("div", { class: "actions" }, submit));
+  }
+
+  // ---- Guided sale ------------------------------------------------------
+
+  let sale = null;
+  let searchTimer = null;
+
+  function newRequestId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID().replace(/-/g, "");
+    return "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+  }
+
+  function newSale(query) {
+    return {
+      stage: "build",      // build -> buyer -> done
+      query: query || "",
+      results: [],
+      searched: false,
+      picks: [],
+      lines: [],
+      taxRate: currentBusiness && currentBusiness.default_tax_rate != null ? String(currentBusiness.default_tax_rate) : "0",
+      buyer: { name: "", phone: "", address: "" },
+      requestId: newRequestId(),
+      bill: null,
+      error: "",
+      busy: false,
+      ready: true,
+      notice: "",
+      dom: {},
+    };
+  }
+
+  async function openSale(query) {
+    sale = newSale(query);
+    saleOverlay.classList.remove("hidden");
+    renderSale();
+
+    try {
+      const config = await apiJson("/sale/config", "GET");
+      setBusiness(Object.assign({}, currentBusiness, config.business));
+
+      if (config.business && !config.business.profile_complete) {
+        sale.notice = config.business.role === "admin"
+          ? "Fill in your business name, address and phone first. They are printed on every bill."
+          : "Your business details aren't filled in yet. Ask your admin to complete them (Business > Details).";
+        sale.ready = false;
+      } else if (!sale.lines.length && sale.taxRate === "0" && config.business) {
+        sale.taxRate = String(config.business.default_tax_rate || 0);
+      }
+
+      renderSale();
+    } catch (err) {
+      /* the panel still works; finalize reports anything wrong */
+    }
+
+    if (sale.query) runSearch();
+  }
+
+  function closeSale() {
+    saleOverlay.classList.add("hidden");
+    sale = null;
+  }
+
+  function lineAmounts(line) {
+    const price = Math.round(line.price * 100);
+    const gross = Math.round(line.qty * price);
+    let disc = 0;
+
+    if (line.discValue > 0) {
+      disc = line.discType === "percent" ? Math.round(gross * line.discValue / 100) : Math.round(line.discValue * 100);
+    }
+
+    disc = Math.min(disc, gross);
+    return { gross: gross, disc: disc, net: gross - disc };
+  }
+
+  function saleTotals() {
+    let gross = 0;
+    let disc = 0;
+
+    sale.lines.forEach(function (line) {
+      const a = lineAmounts(line);
+      gross += a.gross;
+      disc += a.disc;
+    });
+
+    const rate = Math.min(100, Math.max(0, num(sale.taxRate) || 0));
+    const subtotal = gross - disc;
+    const tax = Math.round(subtotal * rate / 100);
+    return { gross: gross, disc: disc, subtotal: subtotal, rate: rate, tax: tax, total: subtotal + tax };
+  }
+
+  function qtyInCart(itemId) {
+    return sale.lines.reduce(function (sum, l) { return l.item.id === itemId ? sum + l.qty : sum; }, 0);
+  }
+
+  function renderSale() {
+    saleBody.innerHTML = "";
+    saleFoot.innerHTML = "";
+
+    if (sale.stage === "build") renderSaleBuild();
+    else if (sale.stage === "buyer") renderSaleBuyer();
+    else renderSaleDone();
+  }
+
+  // -- stage 1: pick products, repeat until Finalize
+
+  function renderSaleBuild() {
+    saleTitle.textContent = "New sale";
+
+    saleBody.appendChild(mk("div", { class: "sale-ready", text: sale.lines.length
+      ? "Added " + sale.lines.length + " item" + (sale.lines.length === 1 ? "" : "s") + ". Search another product, or press Finalize."
+      : "Ready. Type a product name to find it in your inventory." }));
+
+    if (sale.notice) saleBody.appendChild(mk("div", { class: "sale-note", text: sale.notice }, sale.ready === false && currentBusiness && currentBusiness.role === "admin"
+      ? mk("div", null, mk("button", { class: "btn small", type: "button", style: "margin-top:8px", text: "Open business details", onclick: function () { closeSale(); openBusiness("details"); } }))
+      : null));
+
+    const input = mk("input", { type: "search", placeholder: "Search product (e.g. oil filter)", autocomplete: "off", value: sale.query, "aria-label": "Search product" });
+    input.addEventListener("input", function () {
+      sale.query = input.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(runSearch, 250);
+    });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { clearTimeout(searchTimer); runSearch(); }
+    });
+    sale.dom.input = input;
+    saleBody.appendChild(mk("div", null, input));
+
+    sale.dom.results = mk("div", { class: "result-list" });
+    sale.dom.picks = mk("div", { class: "result-list" });
+    sale.dom.cart = mk("div");
+    saleBody.appendChild(sale.dom.results);
+    saleBody.appendChild(sale.dom.picks);
+    saleBody.appendChild(sale.dom.cart);
+    sale.dom.error = mk("div", { class: "sale-error", text: sale.error });
+    saleBody.appendChild(sale.dom.error);
+
+    renderResults();
+    renderPicks();
+    renderCart();
+    renderBuildFoot();
+  }
+
+  function renderBuildFoot() {
+    saleFoot.innerHTML = "";
+    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "Cancel sale", onclick: function () {
+      if (!sale.lines.length || confirm("Discard this sale? Nothing has been recorded yet.")) closeSale();
+    } }));
+    saleFoot.appendChild(mk("button", { class: "btn primary", type: "button", text: "Finalize", disabled: !sale.lines.length || sale.ready === false, onclick: function () {
+      sale.stage = "buyer";
+      sale.error = "";
+      renderSale();
+    } }));
+  }
+
+  async function runSearch() {
+    const query = (sale && sale.query || "").trim();
+
+    if (!sale) return;
+    if (!query) { sale.results = []; sale.searched = false; renderResults(); return; }
+
+    try {
+      const data = await apiJson("/sale/search?q=" + encodeURIComponent(query), "GET");
+      if (!sale || sale.query.trim() !== query) return; // typed on since
+      sale.results = data.items || [];
+      sale.searched = true;
+      renderResults();
+    } catch (err) {
+      if (err.message !== "unauthorized") setSaleError(err.message);
+    }
+  }
+
+  function setSaleError(message) {
+    sale.error = message || "";
+    if (sale.dom.error) sale.dom.error.textContent = sale.error;
+  }
+
+  function renderResults() {
+    const box = sale.dom.results;
+    box.innerHTML = "";
+
+    if (!sale.searched) return;
+
+    if (!sale.results.length) {
+      box.appendChild(mk("div", { class: "sale-note", text: "No product like that in your inventory. Try fewer letters, or add the item first." }));
+      return;
+    }
+
+    box.appendChild(mk("div", { class: "sale-section-title", text: "Similar products (tap to pick one or more)" }));
+
+    sale.results.forEach(function (item) {
+      const picked = sale.picks.some(function (p) { return p.item.id === item.id; });
+      const price = item.sale_price != null ? rupees(Math.round(item.sale_price * 100)) : "no price";
+      const row = mk("button", { class: "result-row" + (picked ? " picked" : ""), type: "button" },
+        mk("span", { class: "tick", text: picked ? "✓" : "" }),
+        mk("span", { style: "flex:1;min-width:0" },
+          mk("div", { text: item.name }),
+          mk("div", { class: "meta", text: (item.category ? item.category + " · " : "") + "stock " + item.current_quantity + (item.unit && item.unit !== "each" ? " " + item.unit : "") })),
+        mk("span", { class: "price", text: price }));
+      row.addEventListener("click", function () { togglePick(item); });
+      box.appendChild(row);
+    });
+  }
+
+  function togglePick(item) {
+    const index = sale.picks.findIndex(function (p) { return p.item.id === item.id; });
+
+    if (index >= 0) {
+      sale.picks.splice(index, 1);
+    } else {
+      sale.picks.push({
+        item: item, qty: "1",
+        price: item.sale_price != null ? String(item.sale_price) : "",
+        discValue: "", discType: "amount",
+      });
+    }
+
+    setSaleError("");
+    renderResults();
+    renderPicks();
+  }
+
+  function renderPicks() {
+    const box = sale.dom.picks;
+    box.innerHTML = "";
+
+    if (!sale.picks.length) return;
+
+    box.appendChild(mk("div", { class: "sale-section-title", text: "Quantity, price and discount" }));
+
+    sale.picks.forEach(function (pick) {
+      const qty = mk("input", { type: "number", inputmode: "decimal", min: "0", step: "any", value: pick.qty, "aria-label": "Quantity" });
+      const price = mk("input", { type: "number", inputmode: "decimal", min: "0", step: "any", value: pick.price, placeholder: "enter price", "aria-label": "Sale price" });
+      const disc = mk("input", { type: "number", inputmode: "decimal", min: "0", step: "any", value: pick.discValue, placeholder: "0", "aria-label": "Discount" });
+      const kind = mk("select", { "aria-label": "Discount type" },
+        mk("option", { value: "amount", text: "₹ off" }), mk("option", { value: "percent", text: "% off" }));
+      kind.value = pick.discType;
+
+      qty.addEventListener("input", function () { pick.qty = qty.value; });
+      price.addEventListener("input", function () { pick.price = price.value; });
+      disc.addEventListener("input", function () { pick.discValue = disc.value; });
+      kind.addEventListener("change", function () { pick.discType = kind.value; });
+
+      box.appendChild(mk("div", { class: "pick-card" },
+        mk("div", null, mk("div", { class: "name", text: pick.item.name }),
+          mk("div", { class: "stock", text: "In stock: " + pick.item.current_quantity + (pick.item.sale_price == null ? " · no sale price on file, enter it below" : "") })),
+        mk("div", { class: "field-row" },
+          mk("div", null, mk("label", { text: "Quantity" }), qty),
+          mk("div", null, mk("label", { text: "Price (₹ each)" }), price)),
+        mk("div", { class: "field-row" },
+          mk("div", null, mk("label", { text: "Discount (optional)" }), disc),
+          mk("div", null, mk("label", { text: "Type" }), kind))));
+    });
+
+    box.appendChild(mk("button", { class: "btn primary", type: "button", text: "Add to bill", onclick: addPicksToBill }));
+  }
+
+  function addPicksToBill() {
+    const additions = [];
+
+    for (const pick of sale.picks) {
+      const qty = num(pick.qty);
+      const price = num(pick.price);
+      const discValue = pick.discValue === "" ? 0 : num(pick.discValue);
+
+      if (!(qty > 0)) return setSaleError("Enter a quantity for " + pick.item.name + ".");
+      if (!(price >= 0)) return setSaleError("Enter the price for " + pick.item.name + ".");
+      if (!(discValue >= 0)) return setSaleError("Discount for " + pick.item.name + " can't be negative.");
+      if (pick.discType === "percent" && discValue > 100) return setSaleError("Discount can't be more than 100%.");
+
+      const wanted = qty + qtyInCart(pick.item.id) + additions.filter(function (a) { return a.item.id === pick.item.id; }).reduce(function (s, a) { return s + a.qty; }, 0);
+      if (wanted > pick.item.current_quantity) {
+        return setSaleError("Only " + pick.item.current_quantity + " of " + pick.item.name + " in stock.");
+      }
+
+      const line = { item: pick.item, qty: qty, price: price, discValue: discValue, discType: pick.discType };
+      if (lineAmounts(line).disc > Math.round(qty * Math.round(price * 100))) return setSaleError("Discount is more than the line total.");
+      additions.push(line);
+    }
+
+    sale.lines = sale.lines.concat(additions);
+    sale.picks = [];
+    sale.results = [];
+    sale.searched = false;
+    sale.query = "";
+    sale.dom.input.value = "";
+    setSaleError("");
+    renderResults();
+    renderPicks();
+    renderCart();
+    renderBuildFoot();
+    saleBody.firstChild.textContent = "Added " + sale.lines.length + " item" + (sale.lines.length === 1 ? "" : "s") + ". Search another product, or press Finalize.";
+    sale.dom.input.focus();
+  }
+
+  function discountText(line) {
+    if (!line.discValue) return "";
+    return "discount " + (line.discType === "percent" ? line.discValue + "%" : rupees(Math.round(line.discValue * 100)));
+  }
+
+  function renderCart() {
+    const box = sale.dom.cart;
+    box.innerHTML = "";
+
+    if (!sale.lines.length) return;
+
+    box.appendChild(mk("div", { class: "sale-section-title", text: "On this bill" }));
+
+    sale.lines.forEach(function (line, index) {
+      const a = lineAmounts(line);
+      box.appendChild(mk("div", { class: "cart-line" },
+        mk("div", null, mk("div", { text: line.item.name }),
+          mk("div", { class: "sub", text: line.qty + " × " + rupees(Math.round(line.price * 100)) + (line.discValue ? " · " + discountText(line) : "") })),
+        mk("div", { class: "amt", text: rupees(a.net) }),
+        mk("button", { class: "btn danger small rm", type: "button", text: "Remove", onclick: function () {
+          sale.lines.splice(index, 1);
+          renderCart();
+          renderBuildFoot();
+        } })));
+    });
+
+    const totals = saleTotals();
+    const rate = mk("input", { type: "number", inputmode: "decimal", min: "0", max: "100", step: "any", value: sale.taxRate, "aria-label": "Tax rate percent" });
+    const taxValue = mk("span", { text: rupees(totals.tax) });
+    const totalValue = mk("span", { text: rupees(totals.total) });
+
+    rate.addEventListener("input", function () {
+      sale.taxRate = rate.value;
+      const t = saleTotals();
+      taxValue.textContent = rupees(t.tax);
+      totalValue.textContent = rupees(t.total);
+    });
+
+    box.appendChild(mk("div", { class: "totals-box" },
+      mk("div", { class: "row" }, mk("span", { text: "Subtotal" }), mk("span", { text: rupees(totals.gross) })),
+      totals.disc ? mk("div", { class: "row" }, mk("span", { text: "Discount" }), mk("span", { text: "-" + rupees(totals.disc) })) : null,
+      mk("div", { class: "row" }, mk("span", null, "Tax rate (%)"), mk("div", { class: "rate" }, rate)),
+      mk("div", { class: "row" }, mk("span", { text: "Tax" }), taxValue),
+      mk("div", { class: "row total" }, mk("span", { text: "Total" }), totalValue)));
+  }
+
+  // -- stage 2: buyer details (all optional), then Done
+
+  function renderSaleBuyer() {
+    saleTitle.textContent = "Buyer details";
+    const totals = saleTotals();
+
+    const name = mk("input", { type: "text", maxlength: "120", value: sale.buyer.name, autocomplete: "off", "aria-label": "Buyer name" });
+    const phone = mk("input", { type: "tel", maxlength: "20", value: sale.buyer.phone, autocomplete: "off", "aria-label": "Buyer phone" });
+    const address = mk("textarea", { maxlength: "300", "aria-label": "Buyer address" });
+    address.value = sale.buyer.address;
+
+    name.addEventListener("input", function () { sale.buyer.name = name.value; });
+    phone.addEventListener("input", function () { sale.buyer.phone = phone.value; });
+    address.addEventListener("input", function () { sale.buyer.address = address.value; });
+
+    saleBody.appendChild(mk("div", { class: "sale-ready", text: sale.lines.length + " item" + (sale.lines.length === 1 ? "" : "s") + " · total " + rupees(totals.total) + " (final amounts are worked out when the bill is created)" }));
+    saleBody.appendChild(mk("p", { class: "sale-section-title", text: "All optional. Leave blank for a walk-in customer." }));
+    saleBody.appendChild(mk("div", null, mk("label", { text: "Buyer name" }), name));
+    saleBody.appendChild(mk("div", null, mk("label", { text: "Phone number" }), phone));
+    saleBody.appendChild(mk("div", null, mk("label", { text: "Address" }), address));
+    sale.dom.error = mk("div", { class: "sale-error", text: sale.error });
+    saleBody.appendChild(sale.dom.error);
+
+    const done = mk("button", { class: "btn primary", type: "button", text: sale.busy ? "Creating bill..." : "Done: create bill", disabled: sale.busy });
+    done.addEventListener("click", finalizeSale);
+
+    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "Back", disabled: sale.busy, onclick: function () {
+      sale.stage = "build";
+      sale.error = "";
+      renderSale();
+    } }));
+    saleFoot.appendChild(done);
+  }
+
+  async function finalizeSale() {
+    if (sale.busy) return;
+    sale.busy = true;
+    setSaleError("");
+    renderSale();
+
+    const payload = {
+      request_id: sale.requestId,
+      tax_rate: num(sale.taxRate) || 0,
+      lines: sale.lines.map(function (l) {
+        return {
+          item_id: l.item.id, quantity: l.qty, unit_price: l.price,
+          discount_type: l.discValue > 0 ? l.discType : null,
+          discount_value: l.discValue > 0 ? l.discValue : null,
+        };
+      }),
+      buyer: sale.buyer,
+    };
+
+    try {
+      const data = await apiJson("/sale/finalize", "POST", payload);
+      sale.bill = data;
+      sale.stage = "done";
+      addMessage("assistant", "Bill " + data.bill.bill_number + " created, total " + rupees(Math.round(data.bill.total * 100)) + ". Stock has been reduced.");
+    } catch (err) {
+      if (err.message === "unauthorized") return;
+      sale.error = err.message;
+    }
+
+    sale.busy = false;
+    renderSale();
+  }
+
+  // -- stage 3: the bill
+
+  function renderSaleDone() {
+    saleTitle.textContent = "Bill created";
+    const bill = sale.bill.bill;
+
+    saleBody.appendChild(mk("div", { class: "sale-ready" },
+      mk("div", { style: "font-weight:700;font-size:16px", text: bill.bill_number }),
+      mk("div", { text: "Total " + rupees(Math.round(bill.total * 100)) + " · " + bill.line_count + " item" + (bill.line_count === 1 ? "" : "s") }),
+      mk("div", { class: "meta", style: "color:var(--text-dim);font-size:12px;margin-top:4px", text: "Saved. Stock has been reduced." })));
+    sale.dom.error = mk("div", { class: "sale-error" });
+    saleBody.appendChild(sale.dom.error);
+
+    saleFoot.appendChild(mk("button", { class: "btn primary", type: "button", text: "View / Print", onclick: function () {
+      openBill(sale.bill.view_url, bill.bill_number + ".html").catch(function (e) { setSaleError(e.message); });
+    } }));
+    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "Download PDF", onclick: function () {
+      openBill(sale.bill.pdf_url, bill.bill_number + ".pdf").catch(function (e) { setSaleError(e.message); });
+    } }));
+    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "New sale", onclick: function () { openSale(""); } }));
+  }
+
+  // ---- Business panel: bills, details, team -----------------------------
+
+  let bizTab = "bills";
+
+  function openBusiness(tab) {
+    bizTab = tab || "bills";
+    bizOverlay.classList.remove("hidden");
+    renderBusiness();
+  }
+
+  function closeBusiness() { bizOverlay.classList.add("hidden"); }
+
+  function isAdmin() { return currentBusiness && currentBusiness.role === "admin"; }
+
+  function renderBusiness() {
+    bizTitle.textContent = (currentBusiness && currentBusiness.name) || "Business";
+    bizTabs.innerHTML = "";
+
+    const tabs = [["bills", "Bills"]];
+    if (isAdmin()) tabs.push(["details", "Details"], ["team", "Team"]);
+
+    tabs.forEach(function (t) {
+      bizTabs.appendChild(mk("button", { class: "biz-tab" + (bizTab === t[0] ? " active" : ""), type: "button", text: t[1], onclick: function () {
+        bizTab = t[0];
+        renderBusiness();
+      } }));
+    });
+
+    bizBody.innerHTML = "";
+
+    if (bizTab === "details" && isAdmin()) renderDetailsTab();
+    else if (bizTab === "team" && isAdmin()) renderTeamTab();
+    else renderBillsTab();
+  }
+
+  async function renderBillsTab() {
+    bizBody.appendChild(mk("button", { class: "btn primary", type: "button", text: "New sale", onclick: function () { closeBusiness(); openSale(""); } }));
+    const list = mk("div", null, mk("div", { class: "sale-note", text: "Loading bills..." }));
+    bizBody.appendChild(list);
+
+    try {
+      const data = await apiJson("/bills", "GET");
+      list.innerHTML = "";
+
+      if (!data.bills.length) {
+        list.appendChild(mk("div", { class: "sale-note", text: "No bills yet. Make a sale and the bill will show up here." }));
+        return;
+      }
+
+      data.bills.forEach(function (bill) {
+        list.appendChild(mk("div", { class: "list-row" },
+          mk("div", { class: "main" },
+            mk("div", { text: bill.bill_number + " · " + rupees(Math.round(bill.total * 100)) }),
+            mk("div", { class: "meta", text: new Date(bill.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + (bill.buyer_name ? " · " + bill.buyer_name : "") })),
+          mk("div", { class: "actions" },
+            mk("button", { class: "btn small", type: "button", text: "View", onclick: function () { openBill("/bills/" + bill.id + "/view", bill.bill_number + ".html"); } }),
+            mk("button", { class: "btn small", type: "button", text: "PDF", onclick: function () { openBill("/bills/" + bill.id + "/pdf", bill.bill_number + ".pdf"); } }))));
+      });
+    } catch (err) {
+      if (err.message !== "unauthorized") list.textContent = err.message;
+    }
+  }
+
+  function renderDetailsTab() {
+    const d = (currentBusiness && currentBusiness.details) || {};
+    const fields = {};
+    const message = mk("div", { class: "sale-error" });
+
+    function field(key, label, opts) {
+      opts = opts || {};
+      const node = opts.textarea
+        ? mk("textarea", { maxlength: opts.max || 600 })
+        : mk("input", { type: opts.type || "text", maxlength: opts.max || 120, step: opts.step, autocomplete: "off" });
+      node.value = d[key] == null ? "" : d[key];
+      fields[key] = node;
+      return mk("div", null, mk("label", { text: label }), node);
+    }
+
+    bizBody.appendChild(mk("div", { class: "sale-note", text: "This is printed at the top of every bill. Bills already made keep the details they were made with." }));
+    bizBody.appendChild(field("name", "Business name"));
+    bizBody.appendChild(field("street", "Street address", { max: 160 }));
+    bizBody.appendChild(field("city", "City", { max: 80 }));
+    bizBody.appendChild(mk("div", { class: "field-row" }, field("state", "State", { max: 80 }), field("postal_code", "PIN / postal code", { max: 12 })));
+    bizBody.appendChild(field("phone", "Phone", { type: "tel", max: 20 }));
+    bizBody.appendChild(field("email", "Business email", { type: "email", max: 254 }));
+    bizBody.appendChild(field("gstin", "GSTIN (optional, printed on the bill if filled)", { max: 20 }));
+    bizBody.appendChild(field("pan", "PAN (optional, printed on the bill if filled)", { max: 12 }));
+    bizBody.appendChild(mk("div", { class: "field-row" },
+      field("bill_prefix", "Bill number prefix (e.g. INV)", { max: 8 }),
+      field("default_tax_rate", "Default tax rate (%)", { type: "number", step: "any" })));
+    bizBody.appendChild(field("terms", "Terms (printed on the bill)", { textarea: true }));
+    bizBody.appendChild(message);
+
+    const save = mk("button", { class: "btn primary", type: "button", text: "Save details" });
+    save.addEventListener("click", async function () {
+      message.style.color = "var(--error)";
+      message.textContent = "";
+      const payload = {};
+      Object.keys(fields).forEach(function (key) { payload[key] = fields[key].value; });
+      save.disabled = true;
+
+      try {
+        const data = await apiJson("/business/update", "POST", payload);
+        const next = Object.assign({}, currentBusiness, {
+          name: data.business.name, bill_prefix: data.business.bill_prefix,
+          default_tax_rate: data.business.default_tax_rate, details: data.business,
+          profile_complete: !!(data.business.name && data.business.street && data.business.city && data.business.phone),
+        });
+        setBusiness(next);
+        bizTitle.textContent = next.name;
+        message.style.color = "#4caf50";
+        message.textContent = "Saved.";
+      } catch (err) {
+        if (err.message !== "unauthorized") message.textContent = err.message;
+      }
+
+      save.disabled = false;
+    });
+
+    bizBody.appendChild(save);
+  }
+
+  async function renderTeamTab() {
+    const list = mk("div", null, mk("div", { class: "sale-note", text: "Loading team..." }));
+    const email = mk("input", { type: "email", placeholder: "person@example.com", autocomplete: "off", "aria-label": "Email to add" });
+    const role = mk("select", { "aria-label": "Role" }, mk("option", { value: "operator", text: "Operator (can sell)" }), mk("option", { value: "admin", text: "Admin (can also manage team)" }));
+    const message = mk("div", { class: "sale-error" });
+
+    async function load() {
+      try {
+        const data = await apiJson("/business/members", "GET");
+        list.innerHTML = "";
+
+        data.members.forEach(function (m) {
+          list.appendChild(mk("div", { class: "list-row" },
+            mk("div", { class: "main" },
+              mk("div", { text: m.email }),
+              mk("div", { class: "meta" }, m.role === "admin" ? "Admin" : "Operator", m.source === "server" ? " · set in the server settings" : "")),
+            m.removable ? mk("button", { class: "btn danger small", type: "button", text: "Remove", onclick: async function () {
+              if (!confirm("Remove " + m.email + " from your team? They lose access at once.")) return;
+              message.textContent = "";
+              try {
+                await apiJson("/business/members/remove", "POST", { email: m.email });
+                load();
+              } catch (err) {
+                if (err.message !== "unauthorized") message.textContent = err.message;
+              }
+            } }) : mk("span", { class: "chip", text: "fixed" })));
+        });
+      } catch (err) {
+        if (err.message !== "unauthorized") list.textContent = err.message;
+      }
+    }
+
+    const add = mk("button", { class: "btn primary", type: "button", text: "Add person" });
+    add.addEventListener("click", async function () {
+      message.textContent = "";
+      add.disabled = true;
+
+      try {
+        await apiJson("/business/members/add", "POST", { email: email.value, role: role.value });
+        email.value = "";
+        load();
+      } catch (err) {
+        if (err.message !== "unauthorized") message.textContent = err.message;
+      }
+
+      add.disabled = false;
+    });
+
+    bizBody.appendChild(mk("div", { class: "sale-note", text: "People you add can sign in with that Google account and record sales for this business only. Remove them any time." }));
+    bizBody.appendChild(list);
+    bizBody.appendChild(mk("div", { class: "sale-section-title", text: "Add a person" }));
+    bizBody.appendChild(email);
+    bizBody.appendChild(role);
+    bizBody.appendChild(message);
+    bizBody.appendChild(add);
+    load();
+  }
+
+  document.getElementById("sale-btn").addEventListener("click", function () { openSale(""); });
+  document.getElementById("sale-close").addEventListener("click", function () {
+    if (sale && sale.stage !== "done" && sale.lines.length && !confirm("Close and discard this sale? Nothing has been recorded yet.")) return;
+    closeSale();
+  });
+  document.getElementById("biz-btn").addEventListener("click", function () { openBusiness("bills"); });
+  document.getElementById("biz-close").addEventListener("click", closeBusiness);
+
+  inventoryBtn.addEventListener("click", openInventoryView);
+  inventoryCloseBtn.addEventListener("click", function () {
+    inventoryOverlay.classList.add("hidden");
+  });
+
+  // On load: a stored token or a live Google session goes straight to
+  // chat -- a wrong/expired one gets caught by the first 401 and bounces
+  // back to the sign-in screen (see callApi above).
+  (async function start() {
+    if (getToken()) {
+      enterApp();
+      return;
+    }
+
+    try {
+      const me = await (await fetch("/auth/me")).json();
+
+      if (me.signed_in) {
+        enterApp();
+        return;
+      }
+    } catch (e) {
+      // Fall through to the sign-in screen.
+    }
+
+    showSetup();
+  })();
+})();
+</script>
+
+</body>
+</html>

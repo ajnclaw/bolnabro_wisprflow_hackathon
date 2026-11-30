@@ -1,0 +1,37 @@
+# Virtual environment
+.venv/
+
+# Python bytecode / cache
+__pycache__/
+*.pyc
+
+# Real inventory data -- this is the shop's actual business records,
+# never belongs in git history.
+inventory.db
+# Copy of the database the app writes just before the one-time multi-business
+# migration (see agent/inventory_db.py) -- real data, same treatment.
+inventory.db.pre-multibusiness-*.bak
+
+# Structured run traces (see agent/logger.py) -- regenerated, not source.
+logs/
+
+# Saved conversation log and cumulative LLM usage/cost -- real runtime
+# data (see agent/transcript_log.py, agent/usage_tracker.py), same
+# treatment as inventory.db. Back these up separately if you want the
+# history kept; they're not meant to live in git.
+transcripts.jsonl
+usage.db
+monitoring.db
+
+# Product pictures extracted from real supplier catalogs during
+# import (see agent/pdf_images.py) -- real data tied to actual
+# imports, and binary blobs besides; same treatment as inventory.db.
+# The directory itself is created fresh on demand, nothing to keep.
+product_images/
+
+# Local secrets -- never commit
+.env
+
+# Pictures dropped in for the photo-upload tests (see artifacts/README.md)
+artifacts/*
+!artifacts/README.md
