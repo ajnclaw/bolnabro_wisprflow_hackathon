@@ -580,6 +580,23 @@ class TenantIsolationOverHttpTests(HttpCase):
         self.assertEqual(self.get("/product_images/deadbeef.jpg", OWNER, raw=True)[0].status, 200)
         self.assertEqual(self.get("/product_images/deadbeef.jpg", NEWBIZ, raw=True)[0].status, 404)
 
+    def test_pictures_from_an_import_in_review_are_served_to_that_business_only(self):
+        (self.tmp / "product_images").mkdir(exist_ok=True)
+        (self.tmp / "product_images" / "cafe01.png").write_bytes(b"\x89PNG fake")
+        extracted = {"summary": "1 item", "items": [
+            {"item": "177F CRANKSHAFT", "action": "new_item", "quantity": 0, "unit_price": 1850,
+             "image_path": "product_images/cafe01.png"}]}
+        self.addCleanup(self.agent_server.pending_import_images.clear)
+
+        self.assertEqual(self.get("/product_images/cafe01.png", OWNER, raw=True)[0].status, 404)
+        with mock.patch.object(self.agent_server, "extract_from_pdf", return_value=extracted):
+            response, _ = self.post("/upload", OWNER, {"filename": "list.pdf", "mime_type": "application/pdf",
+                                                       "content_base64": "JVBERi0=", "hint": "catalog"})
+        self.assertEqual(response.status, 200)
+
+        self.assertEqual(self.get("/product_images/cafe01.png", OWNER, raw=True)[0].status, 200)
+        self.assertEqual(self.get("/product_images/cafe01.png", NEWBIZ, raw=True)[0].status, 404)
+
     def test_chat_history_is_per_person(self):
         histories = self.agent_server.histories
         histories[OWNER] = [{"user_input": "secret shop talk", "reply": "ok"}]

@@ -131,6 +131,22 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}$")
 
 IMAGE_DIR = PROJECT_ROOT / "product_images"
 
+# Pictures cut out of a PDF by /upload, per business, while the owner is
+# still reviewing the import. No item uses them yet, so the ownership check
+# alone would refuse them and the review table would show no pictures.
+# Newest last, capped so a long-running server doesn't keep growing.
+PENDING_IMAGE_LIMIT = 500
+pending_import_images = {}
+
+
+def remember_pending_images(business_id, items):
+    names = [str(item["image_path"]).split("/")[-1] for item in items if item.get("image_path")]
+    if not names:
+        return
+    kept = pending_import_images.setdefault(business_id, [])
+    kept.extend(names)
+    del kept[:-PENDING_IMAGE_LIMIT]
+
 # Demo mode (config.DEMO_MODE): everyone works in the one sample shop, but
 # each browser keeps its own conversation, told apart by this random id.
 DEMO_VISITOR_COOKIE = "demo_visitor"
@@ -1482,8 +1498,12 @@ class Handler(BaseHTTPRequestHandler):
 
         path = IMAGE_DIR / filename
 
-        # A picture is only served to the business whose item uses it.
-        if not inventory_db.image_belongs_to_current_business(filename):
+        # A picture is only served to the business whose item uses it, or
+        # whose import (still in review) it was cut out of.
+        if not (
+            inventory_db.image_belongs_to_current_business(filename)
+            or filename in pending_import_images.get(self.business_id, ())
+        ):
             self._send_json({"error": "not found"}, status=404)
             return
 
@@ -1591,6 +1611,7 @@ class Handler(BaseHTTPRequestHandler):
             kind="upload",
         )
 
+        remember_pending_images(self.business_id, result.get("items", []))
         self._send_json(result)
 
     def _handle_import_confirm(self):
