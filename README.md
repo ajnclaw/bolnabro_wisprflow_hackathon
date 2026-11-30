@@ -9,6 +9,8 @@ software.
 Built for the *India Runs on Voice* hackathon (Scaler × Wispr Flow) on top of
 an inventory app already running for a real spare-parts shop.
 
+**Live demo:** https://bolnabro.com/wispr_hackathon/ (sample shop, resets daily; voice needs Chrome or Edge).
+
 ## Run it (one command, no keys)
 
 ```bash
