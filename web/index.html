@@ -2938,6 +2938,12 @@
       if (data.bill_draft) renderBillDraft(pending, data.bill_draft);
       if (data.undo) renderUndoRow(pending, data.undo);
 
+      // The table/card/buttons were added after the reply text, so bring the
+      // whole reply into view: all of it if it fits, else from its top.
+      pending.scrollIntoView({
+        block: pending.offsetHeight > messagesEl.clientHeight ? "start" : "end",
+      });
+
       if (data.ui_action && data.ui_action.type === "open_sale") {
         openSale(data.ui_action.query || "");
       }
