@@ -1927,10 +1927,15 @@ def main():
 
     server = HTTPServer((HOST, PORT), Handler)
 
-    print(f"Inventory agent listening on http://{HOST}:{PORT}")
+    print(f"Inventory agent listening on {HOST}:{PORT}")
+    # 0.0.0.0 (all addresses, as in Docker) is not something a browser can
+    # open, so say plainly where the app is.
+    print(f"==> Open the app in your browser: http://localhost:{PORT}", flush=True)
     print(f"LLM provider: {LLM_PROVIDER} (model: {DEFAULT_MODEL})")
 
-    if GOOGLE_AUTH_ENABLED:
+    if app_config.DEMO_MODE:
+        print("Sign-in: none needed (demo mode)")
+    elif GOOGLE_AUTH_ENABLED:
         print(f"Google sign-in: ON for {len(ALLOWED_GOOGLE_EMAILS)} allowed email(s)")
     else:
         print(
