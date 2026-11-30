@@ -1928,9 +1928,6 @@ def main():
     server = HTTPServer((HOST, PORT), Handler)
 
     print(f"Inventory agent listening on {HOST}:{PORT}")
-    # 0.0.0.0 (all addresses, as in Docker) is not something a browser can
-    # open, so say plainly where the app is.
-    print(f"==> Open the app in your browser: http://localhost:{PORT}", flush=True)
     print(f"LLM provider: {LLM_PROVIDER} (model: {DEFAULT_MODEL})")
 
     if app_config.DEMO_MODE:
@@ -1977,6 +1974,11 @@ def main():
     print("GET /stats -> backend-only: auth failures, failure rate, import reject rate")
     print("DELETE /history -> clears conversation history")
     print("AGENT_AUTO_APPROVE=" + os.environ.get("AGENT_AUTO_APPROVE", "0"))
+
+    # Last, so it is the line people see after `docker compose up`. 0.0.0.0
+    # (all addresses, as in Docker) is not something a browser can open.
+    print("")
+    print(f"==> Open the app in your browser: http://localhost:{PORT}", flush=True)
 
     try:
         server.serve_forever()
