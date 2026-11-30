@@ -1482,7 +1482,24 @@
 (function () {
   "use strict";
 
-  const TOKEN_KEY = "agent_token";
+  // The app can be served under a path, e.g. /wispr_hackathon/ on a domain
+  // that runs another app at its root. Every app URL ("/chat", "/bills/...")
+  // then gets that prefix, so no request can reach the other app, and the
+  // saved token is kept under its own name.
+  const BASE_PATH = location.pathname.replace(/\/(index\.html)?$/, "");
+
+  function appUrl(path) {
+    return typeof path === "string" && path.startsWith("/") && !path.startsWith("//")
+      ? BASE_PATH + path
+      : path;
+  }
+
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    return nativeFetch(appUrl(input), init);
+  };
+
+  const TOKEN_KEY = (BASE_PATH ? BASE_PATH + ":" : "") + "agent_token";
   const MUTE_KEY = "agent_tts_muted";
 
   const setupEl = document.getElementById("setup");
@@ -1574,7 +1591,7 @@
   }
 
   document.getElementById("admin-btn").addEventListener("click", function () {
-    location.href = "/admin";
+    location.href = appUrl("/admin");
   });
 
   // Shows Google's button when the server has Google sign-in configured,
@@ -3994,7 +4011,7 @@
   // attach to a link) the file is fetched with the header and shown as a blob.
   async function openBill(path, filename) {
     if (!getToken()) {
-      window.open(path, "_blank", "noopener");
+      window.open(appUrl(path), "_blank", "noopener");
       return;
     }
 
